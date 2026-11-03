@@ -6,14 +6,16 @@ import math
 # parameters 
 TAU_V = 10
 TAU_M = 10
-X = 10.8*3600 #units are seconds
-MU = 0.001*3600 #units are seconds
+X = 45*3600 #units are seconds
+MU = 4.4*3600 #units are seconds
 
-V_VM = -1.9
-V_MV = -1.9
-V_VC = -6.3
-V_VH = 0.19
+V_VM = -2.1
+V_MV = -1.8
+V_VC = -2.9
+V_VH = 1
 
+C_0 = 4.5
+ALPHA = 16*3600
 
 Q_MAX = 100
 SIGMA = 3
@@ -57,10 +59,10 @@ class Model:
         return  (-self.H + MU*self.get_firing_rate(self.V_m))/X
 
     def A(self):
-        return 1
+        return 1.3
     
     def C(self):
-        return (1 + math.cos(2 * math.pi*self.time / (24*3600)))/2 #time is in seconds 
+        return (C_0 + math.cos(((2 * math.pi)/(24*3600))*(self.time - ALPHA))) #time is in seconds 
 
     def D(self):
         return V_VC * self.C() + V_VH * self.H
