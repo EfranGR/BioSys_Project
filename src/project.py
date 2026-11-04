@@ -7,7 +7,7 @@ import math
 TAU_V = 10
 TAU_M = 10
 X = 45*3600 #units are seconds
-MU = 4.4*3600 #units are seconds
+MU = 4.4 #units are seconds
 
 V_VM = -2.1
 V_MV = -1.8
@@ -26,7 +26,7 @@ HOURS = 72
 
 # definitions 
 class Model: 
-    def __init__(self, step_size = 0.1, initial_state = (0.0, -10.0, 10.0)):
+    def __init__(self, step_size = 0.1, initial_state = (-12.5, 0.0, 15.0)):
         self.V_v = initial_state[0]
         self.V_m = initial_state[1]
         self.H = initial_state[2]
@@ -81,7 +81,7 @@ class Model:
 
 
 # main function to run the simulation 
-def main(steps=100, step_size=10): # step size needs to be under 20 seconds to comply with the stability condition of the Euler method used 
+def main(steps=100, step_size=0.1): # step size needs to be under 20 seconds to comply with the stability condition of the Euler method used 
       # run the simulation for a specified number of steps
     model = Model(step_size=step_size)
     steps = int(HOURS * 3600 / step_size)
