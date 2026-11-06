@@ -1,0 +1,226 @@
+"""The sleep-wake model: sigmoid, ODE model classes, simulation results and sweeps.
+
+To extend the model (e.g. orexin antagonists, caffeine) subclass SleepWakeModel
+and override the pieces needed: ach_input (A), drive (D), circadian (C), or the
+derivatives.
+"""
+import numpy as np
+from scipy.integrate import solve_ivp
+
+from .parameters import DAY, HOUR, NOMINAL
+
+
+def sigmoid(voltage, Q_max, theta, sigma):
+    """Firing rate (1/s) from mean voltage (mV), eq (1). Works for floats and numpy arrays."""
+    return Q_max / (1.0 + np.exp(-(voltage - theta) / sigma))
+
+
+class SimulationResult:
+    """Output of a simulation: time points (s) and one row of states per variable."""
+
+    def __init__(self, model, t, states):
+        self.model = model
+        self.t = np.asarray(t)  # time in seconds
+        self.states = np.asarray(states)  # one row per state variable
+
+    # - state variables -
+
+    def variable(self, name):
+        """Return the time series of one state variable, by name (see model.state_names)."""
+        return self.states[self.model.state_names.index(name)]
+
+    @property
+    def V_v(self):
+        """VLPO voltage (mV)."""
+        return self.variable("V_v")
+
+    @property
+    def V_m(self):
+        """MA group voltage (mV)."""
+        return self.variable("V_m")
+
+    @property
+    def H(self):
+        """Somnogen level (nM)."""
+        return self.variable("H")
+
+    @property
+    def t_hours(self):
+        """Time in hours."""
+        return self.t / HOUR
+
+    def final_state(self):
+        """Return a copy of the state vector at the last time point."""
+        return self.states[:, -1].copy()
+
+    # - derived quantities -
+
+    @property
+    def Q_m(self):
+        """MA firing rate (1/s)."""
+        return self.model.firing_rate(self.V_m)
+
+    @property
+    def Q_v(self):
+        """VLPO firing rate (1/s)."""
+        return self.model.firing_rate(self.V_v)
+
+    @property
+    def D(self):
+        """Drive to the VLPO (mV)."""
+        return self.model.drive(self.t, self.H)
+
+    def is_awake(self):
+        """Boolean array, True when V_m > V_v.
+
+        The two voltages cross halfway through every flip-flop transition,
+        so this marks wake versus sleep.
+        """
+        return self.V_m > self.V_v
+
+    def sleep_hours_per_day(self):
+        """Fraction of time asleep times 24 h. Only meaningful for whole days."""
+        return 24.0 * (1.0 - np.mean(self.is_awake()))
+
+
+class SleepWakeModel:
+    """Phillips & Robinson sleep-wake model: VLPO and MA voltages plus somnogen H."""
+
+    # names of the state variables, in the same order as the state vector
+    state_names = ("V_v", "V_m", "H")
+
+    def __init__(self, params=NOMINAL, rtol=1e-8, atol=1e-8, max_step=600.0):
+        self.params = params
+        # solver settings; max_step (s) keeps the solver from jumping over a transition
+        self.rtol = rtol
+        self.atol = atol
+        self.max_step = max_step
+
+    def with_params(self, **changes):
+        """Return a model of the same kind with some parameters changed (handy for sweeps)."""
+        return type(self)(self.params.with_changes(**changes), self.rtol, self.atol, self.max_step)
+
+    # - building blocks of the model -
+
+    def firing_rate(self, voltage):
+        """Firing rate (1/s) for a voltage (mV), eq (1) with the model parameters."""
+        p = self.params
+        return sigmoid(voltage, p.Q_max, p.theta, p.sigma)
+
+    def circadian(self, t):
+        """Circadian signal C(t) = [1 + cos(wt)] / 2 for t in s, maximal (most wake promoting) at t = 0."""
+        return 0.5 * (1.0 + np.cos(2.0 * np.pi * t / self.params.period))
+
+    def drive(self, t, H):
+        """Total drive to the VLPO in mV, D = nu_vc C + nu_vh H (t in s, H in nM)."""
+        p = self.params
+        return p.nu_vc * self.circadian(t) + p.nu_vh * H
+
+    def ach_input(self, t):
+        """Input to the MA group in mV, A = nu_ma Q_a0 (constant here).
+
+        This is the hook for the orexin / drug extension, A(t) = A_0 - a_orx E(t).
+        """
+        return self.params.A
+
+    # - right hand side of the ODEs -
+
+    def dV_v(self, t, V_v, V_m, H):
+        """dV_v/dt in mV/s, VLPO voltage, eq (2)."""
+        p = self.params
+        return (-V_v + p.nu_vm * self.firing_rate(V_m) + self.drive(t, H)) / p.tau_v
+
+    def dV_m(self, t, V_v, V_m, H):
+        """dV_m/dt in mV/s, MA voltage, eq (3)."""
+        p = self.params
+        return (-V_m + p.nu_mv * self.firing_rate(V_v) + self.ach_input(t)) / p.tau_m
+
+    def dH(self, t, V_v, V_m, H):
+        """dH/dt in nM/s, somnogen level, eq (4)."""
+        p = self.params
+        return (-H + p.mu * self.firing_rate(V_m)) / p.chi
+
+    def derivatives(self, t, state):
+        """Right hand side for the ODE solver, state = (V_v, V_m, H)."""
+        V_v, V_m, H = state
+        return [
+            self.dV_v(t, V_v, V_m, H),
+            self.dV_m(t, V_v, V_m, H),
+            self.dH(t, V_v, V_m, H),
+        ]
+
+    # - running the model -
+
+    def default_initial_state(self):
+        """Initial (V_v, V_m, H) somewhere around wake. The transient is thrown away anyway (see settle)."""
+        return np.array([-10.0, 0.0, 10.0])
+
+    def simulate(self, duration, initial_state=None, t_start=0.0, dt_out=60.0):
+        """Integrate the model from t_start to t_start + duration (all in s).
+
+        dt_out is only the spacing of the stored points, the solver picks its own step.
+        Returns a SimulationResult.
+        """
+        if initial_state is None:
+            initial_state = self.default_initial_state()
+        t_eval = np.arange(t_start, t_start + duration + dt_out / 2, dt_out)
+        solution = solve_ivp(
+            self.derivatives,
+            (t_start, t_eval[-1]),
+            initial_state,
+            t_eval=t_eval,
+            method="LSODA",
+            rtol=self.rtol,
+            atol=self.atol,
+            max_step=self.max_step,
+        )
+        if not solution.success:
+            raise RuntimeError(f"integration failed: {solution.message}")
+        return SimulationResult(self, solution.t, solution.y)
+
+    def settle(self, days=15, initial_state=None):
+        """Run for a few days and return the final state.
+
+        The next simulation then starts on the periodic (entrained) solution.
+        A whole number of days keeps the circadian phase at t = 0.
+        """
+        result = self.simulate(days * DAY, initial_state, dt_out=DAY)
+        return result.final_state()
+
+    def run(self, duration, settle_days=15, dt_out=60.0):
+        """Settle first and then simulate for duration (s). What we want most of the time."""
+        return self.simulate(duration, self.settle(settle_days), dt_out=dt_out)
+
+
+class ExternalDriveModel(SleepWakeModel):
+    """Same switch, but the drive D(t) is imposed from outside instead of computed from C and H.
+
+    Used for the hysteresis loops of Figure 3. drive_function takes the time
+    in s and returns D in mV.
+    """
+
+    def __init__(self, drive_function, params=NOMINAL, **solver_options):
+        super().__init__(params, **solver_options)
+        self.drive_function = drive_function
+
+    def with_params(self, **changes):
+        """Same drive function, some parameters changed."""
+        return type(self)(
+            self.drive_function,
+            self.params.with_changes(**changes),
+            rtol=self.rtol,
+            atol=self.atol,
+            max_step=self.max_step,
+        )
+
+    def drive(self, t, H):
+        """D(t) from drive_function, H is ignored."""
+        return self.drive_function(t)
+
+
+def parameter_sweep(model, name, values, duration, settle_days=15, dt_out=60.0):
+    """Run the same model once per value of one parameter and return the list of results.
+
+    Example: parameter_sweep(model, "nu_vh", [0.05, 0.1], DAY). duration is in s.
+    """
+    return [model.with_params(**{name: value}).run(duration, settle_days, dt_out) for value in values]
