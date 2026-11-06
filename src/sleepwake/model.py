@@ -5,7 +5,7 @@ and override the pieces needed: ach_input (A), drive (D), circadian (C), or the
 derivatives.
 """
 import numpy as np
-from scipy.integrate import solve_ivp
+from scipy.integrate import odeint
 
 from .parameters import DAY, HOUR, NOMINAL
 
@@ -89,16 +89,21 @@ class SleepWakeModel:
     # names of the state variables, in the same order as the state vector
     state_names = ("V_v", "V_m", "H")
 
-    def __init__(self, params=NOMINAL, rtol=1e-8, atol=1e-8, max_step=600.0):
+    def __init__(self, params=NOMINAL, rtol=1e-8, atol=1e-8, max_step=600.0, mxstep=50000):
         self.params = params
-        # solver settings; max_step (s) keeps the solver from jumping over a transition
+        # solver settings, passed to scipy's odeint
         self.rtol = rtol
         self.atol = atol
+        # max_step (s) is odeint's hmax: it keeps the solver from jumping over a transition
         self.max_step = max_step
+        # odeint allows only 500 internal steps between two output points by default.
+        # settle() stores one point per day, and with max_step = 600 s one day needs at
+        # least 144 steps plus extra steps at the transitions, so the limit is raised.
+        self.mxstep = mxstep
 
     def with_params(self, **changes):
         """Return a model of the same kind with some parameters changed (handy for sweeps)."""
-        return type(self)(self.params.with_changes(**changes), self.rtol, self.atol, self.max_step)
+        return type(self)(self.params.with_changes(**changes), self.rtol, self.atol, self.max_step, self.mxstep)
 
     # - building blocks of the model -
 
@@ -159,24 +164,26 @@ class SleepWakeModel:
         """Integrate the model from t_start to t_start + duration (all in s).
 
         dt_out is only the spacing of the stored points, the solver picks its own step.
-        Returns a SimulationResult.
+        The solver is scipy's odeint (ODEPACK LSODA, which switches between stiff and
+        non-stiff methods). Returns a SimulationResult.
         """
         if initial_state is None:
             initial_state = self.default_initial_state()
         t_eval = np.arange(t_start, t_start + duration + dt_out / 2, dt_out)
-        solution = solve_ivp(
+        states, info = odeint(
             self.derivatives,
-            (t_start, t_eval[-1]),
             initial_state,
-            t_eval=t_eval,
-            method="LSODA",
+            t_eval,  # odeint needs the initial time as the first point
+            tfirst=True,  # derivatives(t, state) keeps its argument order
             rtol=self.rtol,
             atol=self.atol,
-            max_step=self.max_step,
+            hmax=self.max_step,
+            mxstep=self.mxstep,
+            full_output=True,
         )
-        if not solution.success:
-            raise RuntimeError(f"integration failed: {solution.message}")
-        return SimulationResult(self, solution.t, solution.y)
+        if info["message"] != "Integration successful.":
+            raise RuntimeError(f"integration failed: {info['message']}")
+        return SimulationResult(self, t_eval, states.T)  # odeint returns one row per time
 
     def settle(self, days=15, initial_state=None):
         """Run for a few days and return the final state.
@@ -211,6 +218,7 @@ class ExternalDriveModel(SleepWakeModel):
             rtol=self.rtol,
             atol=self.atol,
             max_step=self.max_step,
+            mxstep=self.mxstep,
         )
 
     def drive(self, t, H):
