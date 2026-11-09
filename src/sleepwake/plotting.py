@@ -109,9 +109,9 @@ def figure_5(model, hours=72):
 
     fig, axes = plt.subplots(3, 1, figsize=(7, 6.5), sharex=True)
     rows = [
-        (result.V_m, r"$V_m$ (mV)", (-12, 2)),
-        (result.V_v, r"$V_v$ (mV)", (-14, 3)),
-        (result.H, r"$H$ (nM)", (5, 17)),
+        (result.V_m, r"$V_m$ (mV)", (-20, 5)),
+        (result.V_v, r"$V_v$ (mV)", (-15, 10)),
+        (result.H, r"$H$ (nM)", (10, 17)),
     ]
     for ax, (values, label, limits) in zip(axes, rows):
         ax.plot(result.t_hours, values, "k-", lw=1.2)
