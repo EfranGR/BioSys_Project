@@ -7,7 +7,7 @@ derivatives.
 import numpy as np
 from scipy.integrate import odeint
 
-from .parameters import DAY, HOUR, NOMINAL
+from .parameters import DAY, HOUR, NOMINAL, PARAMS_2008
 
 
 def sigmoid(voltage, Q_max, theta, sigma):
@@ -232,3 +232,37 @@ def parameter_sweep(model, name, values, duration, settle_days=15, dt_out=60.0):
     Example: parameter_sweep(model, "nu_vh", [0.05, 0.1], DAY). duration is in s.
     """
     return [model.with_params(**{name: value}).run(duration, settle_days, dt_out) for value in values]
+
+
+
+class Model2008(SleepWakeModel):
+    """2008 version of the sleep-wake model."""
+
+    def __init__(
+        self,
+        params=PARAMS_2008,
+        rtol=1e-8,
+        atol=1e-8,
+        max_step=600.0,
+        mxstep=50000
+    ):
+        super().__init__(
+            params=params,
+            rtol=rtol,
+            atol=atol,
+            max_step=max_step,
+            mxstep=mxstep
+        )
+
+    def default_initial_state(self):
+        """Initial conditions for the 2008 model."""
+        return np.array([-12.5, 0.0, 15.0])
+
+    def circadian(self, t):
+        """Circadian equation of the 2008 model."""
+        p = self.params
+
+        return p.C_0 + np.cos(
+            (2.0 * np.pi / (24.0 * 3600.0)) * (t - p.alpha)
+        )
+

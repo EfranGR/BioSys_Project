@@ -8,7 +8,7 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 
-from sleepwake import NOMINAL, DAY, SleepWakeModel, D0_and_DF, fold_drives, K_v1, K_v2
+from sleepwake import NOMINAL, DAY, SleepWakeModel, Model2008, D0_and_DF, fold_drives, K_v1, K_v2
 from sleepwake import plotting
 
 
@@ -33,7 +33,7 @@ def main():
     parser.add_argument("--output-dir", type=Path, default=default_dir)
     args = parser.parse_args()
 
-    model = SleepWakeModel(NOMINAL)
+    model = Model2008()
     sanity_check(model)
 
     if 3 in args.figures:
