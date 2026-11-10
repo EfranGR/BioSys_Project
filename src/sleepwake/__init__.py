@@ -15,6 +15,7 @@ from .model import (
     SimulationResult,
     SleepWakeModel,
     ExternalDriveModel,
+    Model2008,
     parameter_sweep,
 )
 from .profiles import constant_profile, sinusoidal_profile, sawtooth_profile

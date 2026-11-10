@@ -37,6 +37,8 @@ class ModelParameters:
 
     # circadian rhythm
     period: float = DAY  # period of the circadian drive (s)
+    C_0: float = 4.5
+    alpha: float = 16 * HOUR
 
     def with_changes(self, **changes):
         """Return a copy with the named parameters changed. The original is not touched."""
@@ -49,3 +51,25 @@ class ModelParameters:
 
 # nominal parameters used in every figure unless something else is said
 NOMINAL = ModelParameters()
+
+PARAMS_2008 = NOMINAL.with_changes(
+    tau_v=10,
+    tau_m=10,
+
+    nu_vm=-2.1,
+    nu_mv=-1.8,
+    nu_vc=-2.9,
+    nu_vh=1.0,
+
+    Q_max=100,
+    sigma=3,
+    theta=10,
+
+    A=1.3,
+
+    chi=45 * HOUR,
+    mu=4.4,
+
+    C_0=4.5,
+    alpha=16 * HOUR,
+)
