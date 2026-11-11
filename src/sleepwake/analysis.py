@@ -86,3 +86,54 @@ def coupling_from_K1(model, K1):
     """
     a = model.params.A
     return (K1 - a) / model.firing_rate(a)
+
+
+# ------------------------------------------- Step 3: tipping points in the (A, D) plane
+
+def s_curve(model, V_v=np.arange(-20.0, 10.0 + 1e-9, 0.1)):
+    """Steps 1-2 of the plan: resting states for fixed A, without root finding.
+
+    Choose V_v (default -20 to 10 mV in steps of 0.1 mV), then with the
+    derivatives set to zero, eq (6):  V_m = nu_mv S(V_v) + A,  D = V_v - nu_vm S(V_m).
+    Returns arrays (V_v, V_m, D): each position is one resting state.
+    """
+    p = model.params
+    V_m = p.nu_mv * model.firing_rate(V_v) + p.A
+    D = V_v - p.nu_vm * model.firing_rate(V_m)
+    return V_v, V_m, D
+
+
+def tipping_points(model):
+    """Step 3: read the tipping points off the S-curve, returns (D_wake, D_sleep) in mV.
+
+    Going down the list D rises, turns back, then rises again. The local maximum
+    of D is the tipping point into sleep, the local minimum the one into wake.
+    Returns None if D never turns back (no bistability, A below the cusp).
+    """
+    _, _, D = s_curve(model)
+    turns = np.where(np.diff(np.sign(np.diff(D))) != 0)[0] + 1  # where D changes from rising to falling or back
+    if len(turns) != 2:
+        return None
+    i_max, i_min = turns
+    return D[i_min], D[i_max]
+
+
+def tipping_map(model, A_values):
+    """Step 4: tipping points for each A (mV), returns arrays (D_wake, D_sleep).
+
+    NaN where the switch is not bistable.
+    """
+    points = [tipping_points(model.with_params(A=a)) or (np.nan, np.nan) for a in A_values]
+    D_wake, D_sleep = np.array(points).T
+    return D_wake, D_sleep
+
+
+def critical_A(model, low=0.0, high=1.5, tol=1e-4):
+    """Step 4: A_crit (mV), the cusp where the two curves meet (bisection on A)."""
+    while high - low > tol:
+        middle = 0.5 * (low + high)
+        if tipping_points(model.with_params(A=middle)) is None:
+            low = middle  # no switch at 'middle': the cusp is to the right
+        else:
+            high = middle  # switch exists at 'middle': the cusp is to the left
+    return high
