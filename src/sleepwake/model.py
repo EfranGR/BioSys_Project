@@ -266,3 +266,14 @@ class Model2008(SleepWakeModel):
             (2.0 * np.pi / (24.0 * 3600.0)) * (t - p.alpha)
         )
 
+class ExternalDriveModel2008(Model2008):
+    """Model2008 with an externally imposed drive D(t)."""
+
+    def __init__(self, drive_function, params=PARAMS_2008, **solver_options):
+        super().__init__(params=params, **solver_options)
+        self.drive_function = drive_function
+
+    def drive(self, t, H):
+        """External drive D(t), in mV."""
+        return self.drive_function(t)
+
