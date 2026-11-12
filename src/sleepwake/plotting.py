@@ -284,7 +284,7 @@ def figure_tipping_map(model, A_values=np.arange(0.3, 2.0001, 0.005), A_checks=(
     return fig
 
 
-# ---------------------------------------------------------------- Fulcher 2014, Fig. 2A
+# ---------------------------------------------------------------- Fulcher 2014, Fig. 2A points
 
 # (D_v, D_m, region according to Fulcher). Fulcher's D_v is our D and his D_m is our A.
 FULCHER_POINTS = {
@@ -294,38 +294,6 @@ FULCHER_POINTS = {
     "E": (1.11, 0.61, "bistable"),
     "F": (1.05, 0.58, "bistable"),
 }
-
-
-def figure_fulcher_2a(model, A_values=np.arange(0.40, 1.50, 0.005)):
-    """Our tipping-point map drawn like Fig. 2A of Fulcher et al. (2014).
-
-    x axis: D (= D_v in Fulcher). y axis: A (= D_m in Fulcher).
-    """
-    D_wake, D_sleep = tipping_map(model, A_values)
-
-    fig, ax = plt.subplots(figsize=(4.5, 4.5))
-    ax.fill_betweenx(A_values, D_wake, D_sleep, color="0.88")  # bistable band
-    ax.plot(D_wake, A_values, "k-", lw=2)    # tipping point into wake
-    ax.plot(D_sleep, A_values, "k-", lw=2)   # tipping point into sleep
-
-    for name, (D, A, _) in FULCHER_POINTS.items():
-        ax.plot(D, A, "ko", ms=5)
-        if name == "F":
-            offset = (-12, 4)  # F is very close to E: put its label on the left
-        else:
-            offset = (5, 4)
-        ax.annotate(name, (D, A), xytext=offset, textcoords="offset points", fontweight="bold")
-
-    ax.text(0.80, 1.05, "wake", style="italic", fontweight="bold")
-    ax.text(1.45, 1.15, "bistable", style="italic", fontweight="bold")
-    ax.text(1.40, 0.38, "sleep", style="italic", fontweight="bold")
-
-    ax.set_xlim(0.7, 1.8)
-    ax.set_ylim(0.2, 1.4)
-    ax.set_xlabel(r"$D_v$ (mV)")
-    ax.set_ylabel(r"$D_m$ (mV)")
-    fig.tight_layout()
-    return fig
 
 
 def check_fulcher_points(model):
