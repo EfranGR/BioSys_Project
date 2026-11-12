@@ -29,6 +29,10 @@ from .analysis import (
     K_v1,
     K_v2,
     coupling_from_K1,
+    s_curve,
+    tipping_points,
+    tipping_map,
+    critical_A,
 )
 
 __all__ = [
@@ -36,5 +40,5 @@ __all__ = [
     "sigmoid", "SimulationResult", "SleepWakeModel", "ExternalDriveModel", "parameter_sweep",
     "constant_profile", "sinusoidal_profile", "sawtooth_profile",
     "f_v", "asymptote_wake", "asymptote_sleep", "turning_points", "fold_drives",
-    "D0_and_DF", "K_v1", "K_v2", "coupling_from_K1",
+    "D0_and_DF", "K_v1", "K_v2", "coupling_from_K1", "s_curve", "tipping_points", "tipping_map", "critical_A",
 ]

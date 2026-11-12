@@ -1,4 +1,5 @@
-"""Figures 3, 5 and 7 of Phillips & Robinson (2007), and the sleep-per-day table.
+"""Figures 3, 5 and 7 of Phillips & Robinson (2007), the sleep-per-day table and
+the (A, D) tipping-point map of Step 3.
 
 Each figure function takes a model (or results) and returns a matplotlib
 Figure. Saving is separate, see `save`.
@@ -12,7 +13,7 @@ from matplotlib.ticker import MultipleLocator
 from .parameters import HOUR, DAY
 from .model import ExternalDriveModel, parameter_sweep
 from .profiles import constant_profile, sinusoidal_profile, sawtooth_profile
-from .analysis import D0_and_DF, coupling_from_K1
+from .analysis import D0_and_DF, coupling_from_K1, s_curve, tipping_points, tipping_map, critical_A
 
 
 def save(fig, name, output_dir):
@@ -183,3 +184,162 @@ def print_sleep_table(nominal, sweep_results):
     for panel, _, name, values in SWEEPS:
         listed = ", ".join(f"{v:.3g} -> {r.sleep_hours_per_day():.1f} h" for v, r in zip(values, sweep_results[name]))
         print(f"({panel}) {name}: {listed}")
+
+
+# ---------------------------------------------------------------- Step 3: (A, D) map
+
+def ramp_jumps(model, rate_per_hour=0.05, margin=0.3):
+    """Step 5 check: ramp D slowly up and down (full simulation) and return the D (mV)
+    of the jump into sleep (way up) and of the jump into wake (way down)."""
+    lower, upper = tipping_points(model)
+    D, V_m = hysteresis_loop(model, lower - margin, upper + margin, rate_per_hour)
+    top = np.argmax(D)  # end of the way up
+    jump = np.abs(np.diff(V_m))  # change of V_m between consecutive samples
+    into_sleep = np.argmax(jump[:top])
+    into_wake = top + np.argmax(jump[top:])
+    return D[into_sleep], D[into_wake]
+
+
+def _plot_s_curve(ax, model, A, style):
+    """Panel (a): V_m against D for one A, unstable middle piece dotted, tipping points as dots."""
+    _, V_m, D = s_curve(model.with_params(A=A))
+    label = f"A = {A} mV"
+
+    # Walk down the list. D rises, then falls back, then rises again.
+    # i_max: first row where D stops rising   -> tipping point into sleep
+    # i_min: first row after that where D starts rising again -> tipping point into wake
+    i_max = None
+    i_min = None
+    for i in range(1, len(D) - 1):
+        if i_max is None:
+            if D[i + 1] < D[i]:
+                i_max = i
+        else:
+            if D[i + 1] > D[i]:
+                i_min = i
+                break
+
+    # Below the cusp D never falls back: there is no S and no switch
+    if i_max is None or i_min is None:
+        ax.plot(D, V_m, color="k", ls=style, lw=1, label=label + " (no switch)")
+        return
+
+    ax.plot(D[:i_max + 1], V_m[:i_max + 1], color="k", ls=style, lw=1.2, label=label)  # wake branch
+    ax.plot(D[i_max:i_min + 1], V_m[i_max:i_min + 1], color="0.6", ls=":", lw=1)  # unstable middle
+    ax.plot(D[i_min:], V_m[i_min:], color="k", ls=style, lw=1.2)  # sleep branch
+    ax.plot(D[i_max], V_m[i_max], "ko", ms=4)  # tipping point into sleep
+    ax.plot(D[i_min], V_m[i_min], "ko", ms=4)  # tipping point into wake
+
+
+def figure_tipping_map(model, A_values=np.arange(0.3, 2.0001, 0.005), A_checks=(0.6, 1.0, 1.3)):
+    """(a) S-curves V_m against D for a few A (step 2). (b) Tipping points against A in the
+    orientation of Fulcher et al. (2014) Fig. 2A: D on x, A on y (steps 3-5)."""
+    fig, (ax_s, ax_map) = plt.subplots(1, 2, figsize=(11, 4.5))
+
+    # (a) one S-curve per A
+    for A, style in zip((1.3, 1.0, 0.6, 0.39),("-", "--", "-.", (0, (1, 1)))):
+        _plot_s_curve(ax_s, model, A, style)
+    ax_s.set_xlim(-1, 4)
+    ax_s.set_ylim(-22, 3)
+    ax_s.set_xlabel(r"$D$ (mV)")
+    ax_s.set_ylabel(r"$V_m$ (mV)")
+    ax_s.set_title("(a) resting states for fixed A", loc="left", fontsize=10)
+    ax_s.annotate("wake", (-0.8, 1.5))
+    ax_s.annotate("sleep", (3.3, -15))
+    ax_s.legend(frameon=False, fontsize=8, loc="lower left")
+
+    # (b) the map
+    D_wake, D_sleep = tipping_map(model, A_values)
+    A_crit = critical_A(model)
+    D_crit = tipping_points(model.with_params(A=A_crit))[0]
+    # same look as Fulcher et al. (2014) Fig. 2A: grey bistable band with solid black edges
+    ax_map.fill_betweenx(A_values, D_wake, D_sleep, color="0.88")
+    ax_map.plot(D_wake, A_values, "k-", lw=2)   # tipping point into wake (left edge)
+    ax_map.plot(D_sleep, A_values, "k-", lw=2)  # tipping point into sleep (right edge)
+    ax_map.plot(D_crit, A_crit, "ko", ms=5)
+    ax_map.annotate(rf"cusp $A_{{crit}}$ = {A_crit:.2f} mV", (D_crit, A_crit), xytext=(8, -12), textcoords="offset points", fontsize=8)
+
+    # the healthy model has a constant A, so over a day it moves along this horizontal line
+    ax_map.axhline(model.params.A, color="0.45", lw=2)
+    ax_map.annotate("(Phillips-Robinson model)", (1.65, model.params.A + 0.05), color="0.35", fontsize=8)
+
+    # region names in bold italic, as in Fulcher Fig. 2A
+    ax_map.text(0.95, 1.6, "wake", style="italic", fontweight="bold")
+    ax_map.text(3.0, 1.75, "bistable", style="italic", fontweight="bold")
+    ax_map.text(3.15, 0.6, "sleep", style="italic", fontweight="bold")
+
+    for i, a in enumerate(A_checks):
+        up, down = ramp_jumps(model.with_params(A=a))
+        ax_map.plot([down, up], [a, a], "rx", ms=6, label="slow ramp of D (simulated)" if i == 0 else None)
+        lower, upper = tipping_points(model.with_params(A=a))
+        print(f"A = {a:.2f} mV: tipping points {lower:.3f}, {upper:.3f} mV; ramp jumps {down:.3f}, {up:.3f} mV")
+
+    ax_map.set_xlim(0.5, 4)  # same D range as Fulcher et al. (2014) Fig. 3A
+    ax_map.set_ylim(0, 2)
+    ax_map.set_xlabel(r"$D$ (mV)")
+    ax_map.set_ylabel(r"$A$ (mV)")
+    ax_map.set_title("(b) tipping points against A", loc="left", fontsize=10)
+    ax_map.legend(frameon=False, fontsize=8, loc="lower right")
+    fig.tight_layout()
+    return fig
+
+
+# ---------------------------------------------------------------- Fulcher 2014, Fig. 2A
+
+# (D_v, D_m, region according to Fulcher). Fulcher's D_v is our D and his D_m is our A.
+FULCHER_POINTS = {
+    "B": (1.00, 1.20, "wake"),
+    "C": (1.60, 0.60, "sleep"),
+    "D": (1.60, 1.10, "bistable"),
+    "E": (1.11, 0.61, "bistable"),
+    "F": (1.05, 0.58, "bistable"),
+}
+
+
+def figure_fulcher_2a(model, A_values=np.arange(0.40, 1.50, 0.005)):
+    """Our tipping-point map drawn like Fig. 2A of Fulcher et al. (2014).
+
+    x axis: D (= D_v in Fulcher). y axis: A (= D_m in Fulcher).
+    """
+    D_wake, D_sleep = tipping_map(model, A_values)
+
+    fig, ax = plt.subplots(figsize=(4.5, 4.5))
+    ax.fill_betweenx(A_values, D_wake, D_sleep, color="0.88")  # bistable band
+    ax.plot(D_wake, A_values, "k-", lw=2)    # tipping point into wake
+    ax.plot(D_sleep, A_values, "k-", lw=2)   # tipping point into sleep
+
+    for name, (D, A, _) in FULCHER_POINTS.items():
+        ax.plot(D, A, "ko", ms=5)
+        if name == "F":
+            offset = (-12, 4)  # F is very close to E: put its label on the left
+        else:
+            offset = (5, 4)
+        ax.annotate(name, (D, A), xytext=offset, textcoords="offset points", fontweight="bold")
+
+    ax.text(0.80, 1.05, "wake", style="italic", fontweight="bold")
+    ax.text(1.45, 1.15, "bistable", style="italic", fontweight="bold")
+    ax.text(1.40, 0.38, "sleep", style="italic", fontweight="bold")
+
+    ax.set_xlim(0.7, 1.8)
+    ax.set_ylim(0.2, 1.4)
+    ax.set_xlabel(r"$D_v$ (mV)")
+    ax.set_ylabel(r"$D_m$ (mV)")
+    fig.tight_layout()
+    return fig
+
+
+def check_fulcher_points(model):
+    """Print where each point of Fulcher's Fig. 2A falls on our map."""
+    print("\nFulcher Fig. 2A points on our map")
+    print("point     D     A  wake line  sleep line  our region   Fulcher")
+    for name, (D, A, fulcher) in FULCHER_POINTS.items():
+        wake_line, sleep_line = tipping_points(model.with_params(A=A))
+        if D < wake_line:
+            region = "wake"
+        elif D > sleep_line:
+            region = "sleep"
+        else:
+            region = "bistable"
+        ok = "OK" if region == fulcher else "DIFFERENT"
+        print(f"{name:>5} {D:5.2f} {A:5.2f} {wake_line:10.3f} {sleep_line:11.3f} "
+              f"{region:>11} {fulcher:>9}  {ok}")
