@@ -186,7 +186,7 @@ def print_sleep_table(nominal, sweep_results):
         print(f"({panel}) {name}: {listed}")
 
 
-# ---------------------------------------------------------------- Step 3: (A, D) map
+# ---------------------------------------------------------------- Step 3
 
 def ramp_jumps(model, rate_per_hour=0.05, margin=0.3):
     """Step 5 check: ramp D slowly up and down (full simulation) and return the D (mV)
@@ -263,7 +263,6 @@ def figure_tipping_map(model, A_values=np.arange(0.3, 2.0001, 0.005), A_checks=(
     ax_map.axhline(model.params.A, color="0.45", lw=2)
     ax_map.annotate("(Phillips-Robinson model)", (1.65, model.params.A + 0.05), color="0.35", fontsize=8)
 
-    # region names in bold italic, as in Fulcher Fig. 2A
     ax_map.text(0.95, 1.6, "wake", style="italic", fontweight="bold")
     ax_map.text(3.0, 1.75, "bistable", style="italic", fontweight="bold")
     ax_map.text(3.15, 0.6, "sleep", style="italic", fontweight="bold")
@@ -282,9 +281,6 @@ def figure_tipping_map(model, A_values=np.arange(0.3, 2.0001, 0.005), A_checks=(
     ax_map.legend(frameon=False, fontsize=8, loc="lower right")
     fig.tight_layout()
     return fig
-
-
-# ---------------------------------------------------------------- Fulcher 2014, Fig. 2A points
 
 # (D_v, D_m, region according to Fulcher). Fulcher's D_v is our D and his D_m is our A.
 FULCHER_POINTS = {
