@@ -81,7 +81,6 @@ def main():
         table_3(model, args.output_dir)
         plotting.save(plotting.figure_tipping_map(model), "tipping_map", args.output_dir)
         plotting.check_fulcher_points(model)
-        plotting.save(plotting.figure_fulcher_2a(model), "fulcher_2a", args.output_dir)
     if 3 in args.figures:
         plotting.save(plotting.figure_3(SleepWakeModel()), "figure_3", args.output_dir)
     if 5 in args.figures:
