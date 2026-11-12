@@ -88,7 +88,7 @@ def coupling_from_K1(model, K1):
     return (K1 - a) / model.firing_rate(a)
 
 
-# ------------------------------------------- Step 3: tipping points in the (A, D) plane
+# ------------------------------------------- Step 3
 
 def s_curve(model, V_v=np.arange(-20.0, 10.0 + 1e-9, 0.1)):
     """Steps 1-2 of the plan: resting states for fixed A, without root finding.
