@@ -74,7 +74,7 @@ def main():
     parser.add_argument("--output-dir", type=Path, default=default_dir)
     args = parser.parse_args()
 
-    model = Model2008()
+    model = SleepWakeModel()
     sanity_check(model)
 
     if 2 in args.figures:
