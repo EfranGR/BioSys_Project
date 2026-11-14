@@ -57,8 +57,6 @@ def hysteresis_loop_2008(model, low, high, rate_per_hour):
         start,
         dt_out=10.0
     )
-    print(f"D range: {result.D.min():.3f} to {result.D.max():.3f} mV")
-    print(f"V_m range: {result.V_m.min():.3f} to {result.V_m.max():.3f} mV")
     return result.D, result.V_m
 
 def _mark_points(ax, D_slow, V_slow, D0, high):

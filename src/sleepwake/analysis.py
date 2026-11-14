@@ -4,6 +4,7 @@ D is treated as a fixed parameter here. This is fine because it changes much
 more slowly than V_v and V_m (adiabatic approximation). Voltages and D are in mV.
 """
 import numpy as np
+from .parameters import HOUR, DAY
 
 
 def f_v(model, V_v, D):
@@ -137,3 +138,168 @@ def critical_A(model, low=0.0, high=1.5, tol=1e-4):
         else:
             high = middle  # switch exists at 'middle': the cusp is to the left
     return high
+
+
+# -------------------------------------------
+# Step 5: Sleep-cycle analysis after warm-up
+# -------------------------------------------
+
+
+def _format_clock_time(t, clock_offset_hours=0.0):
+    """Convert simulation time in seconds to HH:MM."""
+    hours = (t / HOUR + clock_offset_hours) % 24.0
+    total_minutes = int(round(hours * 60)) % (24 * 60)
+
+    hh = total_minutes // 60
+    mm = total_minutes % 60
+
+    return f"{hh:02d}:{mm:02d}"
+
+
+def _sleep_intervals(t, Vm, sleep_threshold=-5.0):
+    """
+    Detect complete sleep intervals using Vm < sleep_threshold.
+
+    Only actual threshold crossings are used.
+    Incomplete intervals at the simulation boundaries are ignored.
+    """
+    asleep = Vm < sleep_threshold
+    intervals = []
+
+    sleep_start = None
+
+    for i in range(len(t) - 1):
+
+        if not asleep[i] and asleep[i + 1]:
+            # Actual Wake -> Sleep transition
+            fraction = (
+                (sleep_threshold - Vm[i])
+                / (Vm[i + 1] - Vm[i])
+            )
+
+            sleep_start = (
+                t[i] + fraction * (t[i + 1] - t[i])
+            )
+
+        elif asleep[i] and not asleep[i + 1]:
+            # Actual Sleep -> Wake transition
+            fraction = (
+                (sleep_threshold - Vm[i])
+                / (Vm[i + 1] - Vm[i])
+            )
+
+            wake_time = (
+                t[i] + fraction * (t[i + 1] - t[i])
+            )
+
+            if sleep_start is not None:
+                intervals.append((sleep_start, wake_time))
+
+            sleep_start = None
+
+    # Do NOT artificially close an interval at t[-1].
+    return intervals
+
+
+def measure_sleep_cycle(
+    result,
+    sleep_threshold=-5.0,
+    clock_offset_hours=0.0,
+):
+    """
+    Measure sleep duration, bedtime, wake time and H range
+    over the final 24-hour cycle of a simulation.
+
+    Assumes:
+        result.t  : simulation time in seconds
+        result.V_m: MA membrane potential in mV
+        result.H  : somnogen concentration in nM
+
+    Sleep is defined by Vm < sleep_threshold.
+    """
+
+    t = np.asarray(result.t, dtype=float)
+    Vm = np.asarray(result.V_m, dtype=float)
+    H = np.asarray(result.H, dtype=float)
+
+    if not (len(t) == len(Vm) == len(H)):
+        raise ValueError("t, V_m and H must have the same length.")
+
+    if len(t) < 2 or np.any(np.diff(t) <= 0):
+        raise ValueError("Simulation times must be strictly increasing.")
+
+    if t[-1] - t[0] < DAY:
+        raise ValueError(
+            "At least 24 hours of post-warm-up simulation are required."
+        )
+
+    # Select the final 24-hour window
+    t_start = t[-1] - DAY
+    mask = (t >= t_start) & (t <= t[-1])
+
+    H_cycle = H[mask]
+
+    # Detect sleep intervals using the complete available trajectory
+    intervals = _sleep_intervals(t, Vm, sleep_threshold)
+
+    # Keep only complete sleep episodes within the final 24 hours
+    # Select the most recent complete sleep episode
+    if not intervals:
+        raise ValueError(
+            "No complete sleep episode detected. "
+            "Check the sleep threshold and simulation duration."
+        )
+
+    bedtime_seconds, wake_seconds = intervals[-1]
+    sleep_duration = (wake_seconds - bedtime_seconds) / HOUR
+
+    bedtime = _format_clock_time(
+        bedtime_seconds, clock_offset_hours
+    )
+
+    wake_time = _format_clock_time(
+        wake_seconds, clock_offset_hours
+    )
+
+    H_min = np.min(H_cycle)
+    H_max = np.max(H_cycle)
+
+    results = {
+        "sleep_duration_h": sleep_duration,
+        "bedtime": bedtime,
+        "wake_time": wake_time,
+        "H_min_nM": H_min,
+        "H_max_nM": H_max,
+    }
+
+    print("\n--- Sleep-wake analysis (final 24 hours) ---")
+    print(f"Sleep duration : {sleep_duration:.2f} h")
+    print(f"Bedtime        : {bedtime}")
+    print(f"Wake time      : {wake_time}")
+    print(f"H minimum      : {H_min:.4f} nM")
+    print(f"H maximum      : {H_max:.4f} nM")
+    print(f"H range        : {H_max - H_min:.4f} nM")
+
+    return results
+
+def run_sleep_analysis(
+    model,
+    analysis_days=2,
+    sleep_threshold=-5.0,
+    clock_offset_hours=0.0,
+):
+    
+    """
+    Run the model after its built-in warm-up and analyse
+    the final 24-hour sleep-wake cycle.
+    """
+
+    result = model.run(analysis_days * DAY)
+
+    stats = measure_sleep_cycle(
+        result,
+        sleep_threshold=sleep_threshold,
+        clock_offset_hours=clock_offset_hours,
+    )
+
+    return result, stats
