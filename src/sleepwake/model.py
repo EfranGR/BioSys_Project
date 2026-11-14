@@ -8,6 +8,7 @@ import numpy as np
 from scipy.integrate import odeint
 
 from .parameters import DAY, HOUR, NOMINAL, PARAMS_2008
+from .pharmacology import hill_blockade
 
 
 def sigmoid(voltage, Q_max, theta, sigma):
@@ -265,4 +266,60 @@ class Model2008(SleepWakeModel):
         return p.C_0 + np.cos(
             (2.0 * np.pi / (24.0 * 3600.0)) * (t - p.alpha)
         )
+
+
+class OrexinAntagonistModel(Model2008):
+    """2008 model with A(t) = A_0 - a_orx E(t), project plan eq (10).
+
+    concentration_function takes time in s and returns c already scaled by EC50.
+    hill is the exponent n, to be calibrated in Step 7. a_orx defaults to the
+    Table 4 starting value 0.78 mV (60% of the nominal A_0 = 1.3 mV).
+    params.A is the untreated input A_0, including orexin;
+    a_orx is the part removed at full blockade, leaving A_0 - a_orx.
+
+    Only ach_input changes the ODEs. The three states, homeostatic dynamics and
+    2008 circadian signal are inherited. A different concentration function can
+    later describe another dosing schedule without changing the sleep model.
+    """
+
+    def __init__(self, concentration_function, hill, a_orx=0.78,
+                 params=PARAMS_2008, **solver_options):
+        super().__init__(params, **solver_options)
+        if not callable(concentration_function):
+            raise TypeError("concentration_function must be callable")
+        if not np.isfinite(a_orx) or not 0 <= a_orx <= params.A:
+            raise ValueError("a_orx must be finite and between 0 and the untreated input A")
+        hill_blockade(0.0, hill)  # validate the response exponent
+        self.concentration_function = concentration_function
+        self.a_orx = a_orx
+        self.hill = hill
+
+    def with_params(self, **changes):
+        """Change sleep-model parameters, keeping the same drug and solver settings."""
+        return type(self)(
+            self.concentration_function, hill=self.hill, a_orx=self.a_orx,
+            params=self.params.with_changes(**changes),
+            rtol=self.rtol, atol=self.atol, max_step=self.max_step, mxstep=self.mxstep,
+        )
+
+    def blockade(self, t):
+        """Fractional orexin blockade E(t), for time in s."""
+        return hill_blockade(self.concentration_function(t), self.hill)
+
+    def ach_input(self, t):
+        """Total MA input in mV: untreated A_0 minus blocked orexin input."""
+        return self.params.A - self.a_orx * self.blockade(t)
+
+    def settle(self, days=15, initial_state=None):
+        """Settle without drug, so run() starts from the untreated daily cycle.
+
+        Dose times belong to the subsequent simulation clock (t = 0 onwards).
+        To continue an exposed trajectory, use simulate() with its final state
+        and the corresponding t_start; run() starts a new single-dose experiment.
+        """
+        untreated = Model2008(
+            self.params, rtol=self.rtol, atol=self.atol,
+            max_step=self.max_step, mxstep=self.mxstep,
+        )
+        return untreated.settle(days, initial_state)
 
