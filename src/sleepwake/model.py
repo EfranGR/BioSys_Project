@@ -83,6 +83,14 @@ class SimulationResult:
         """Fraction of time asleep times 24 h. Only meaningful for whole days."""
         return 24.0 * (1.0 - np.mean(self.is_awake()))
 
+    def sleep_onsets(self):
+        """Times (s) at which the model falls asleep."""
+        return self.t[1:][np.diff(self.is_awake().astype(int)) == -1]
+
+    def wake_times(self):
+        """Times (s) at which the model wakes up."""
+        return self.t[1:][np.diff(self.is_awake().astype(int)) == 1]
+
 
 class SleepWakeModel:
     """Phillips & Robinson sleep-wake model: VLPO and MA voltages plus somnogen H."""
@@ -263,9 +271,7 @@ class Model2008(SleepWakeModel):
         """Circadian equation of the 2008 model."""
         p = self.params
 
-        return p.C_0 + np.cos(
-            (2.0 * np.pi / (24.0 * 3600.0)) * (t - p.alpha)
-        )
+        return p.C_0 + np.cos(2.0 * np.pi * (t - p.alpha) / p.period)
 
 
 class OrexinAntagonistModel(Model2008):

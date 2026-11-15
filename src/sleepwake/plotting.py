@@ -1,5 +1,6 @@
-"""Figures 3, 5 and 7 of Phillips & Robinson (2007), the sleep-per-day table and
-the (A, D) tipping-point map of Step 3 and the drug input of Step 4.
+"""Figures for the Phillips & Robinson sleep-wake model (2007 and 2008 papers),
+the sleep-per-day table, the (A, D) tipping-point map of Step 3 and the drug
+input of Step 4.
 
 Each figure function takes a model (or results) and returns a matplotlib
 Figure. Saving is separate, see `save`.
@@ -13,7 +14,8 @@ from matplotlib.ticker import MultipleLocator
 from .parameters import HOUR, DAY
 from .model import ExternalDriveModel, parameter_sweep
 from .profiles import constant_profile, sinusoidal_profile, sawtooth_profile
-from .analysis import D0_and_DF, coupling_from_K1, s_curve, tipping_points, tipping_map, critical_A
+from .analysis import D0_and_DF, fold_drives, K_v1, K_v2, coupling_from_K1, s_curve, tipping_points, tipping_map, critical_A
+from .protocols import sleep_deprivation, recovery_sleep
 
 
 def save(fig, name, output_dir):
@@ -24,7 +26,65 @@ def save(fig, name, output_dir):
         fig.savefig(output_dir / f"{name}.{extension}", dpi=200, bbox_inches="tight")
 
 
-# ---------------------------------------------------------------- figure 3
+def _shade_sleep(axes, result):
+    """Grey bands on every axis where the model is asleep."""
+    asleep = ~result.is_awake()
+    edges = np.flatnonzero(np.diff(np.concatenate(([False], asleep, [False])).astype(int)))
+    for start, end in zip(edges[::2], edges[1::2]):
+        for ax in axes:
+            ax.axvspan(result.t_hours[start], result.t_hours[end - 1], color="0.9", lw=0)
+
+
+# ------------------------------------------------------- numbers to check
+
+def print_check(model):
+    """Print the numbers we compare with the papers: the switch (folds, K_v1, K_v2)
+    and one settled day (sleep length, sleep and wake times, ranges of the variables)."""
+    D0, DF = D0_and_DF(model)
+    lower, upper = fold_drives(model)
+    print(f"D0 = {D0:.3f} mV, D_F = {DF:.3f} mV, folds at D = {lower:.3f} and {upper:.3f} mV")
+    print(f"K_v1 = {K_v1(model, D0):.2f} mV, K_v2 = {K_v2(model, D0):.2f} mV")
+
+    day = model.run(DAY, dt_out=10.0)
+    awake = day.is_awake()
+    print(f"sleep per day: {day.sleep_hours_per_day():.2f} h")
+    for name, times in (("falls asleep", day.sleep_onsets()), ("wakes up", day.wake_times())):
+        print(f"{name} at t = " + ", ".join(f"{t / HOUR:.2f} h" for t in times))
+    print(f"V_m in [{day.V_m.min():.1f}, {day.V_m.max():.1f}] mV, "
+          f"V_v in [{day.V_v.min():.1f}, {day.V_v.max():.1f}] mV, "
+          f"H in [{day.H.min():.2f}, {day.H.max():.2f}] nM")
+    print(f"Q_m: {day.Q_m[awake].min():.1f} to {day.Q_m[awake].max():.1f} per s awake, "
+          f"{day.Q_m[~awake].min():.2f} to {day.Q_m[~awake].max():.1f} per s asleep")
+
+
+# ------------------------------------------------------------ daily cycle
+
+def figure_cycle(model, hours=72, limits=None, shade_sleep=False):
+    """V_m, V_v and H over `hours` hours of the settled cycle (2007 Fig. 5).
+
+    limits is an optional list of three (low, high) pairs for the y axes; by
+    default each axis fits its own curve, so the figure works for any parameter set.
+    """
+    result = model.run(hours * HOUR)
+
+    fig, axes = plt.subplots(3, 1, figsize=(7, 6.5), sharex=True)
+    rows = [(result.V_m, r"$V_m$ (mV)"), (result.V_v, r"$V_v$ (mV)"), (result.H, r"$H$ (nM)")]
+    for i, (ax, (values, label)) in enumerate(zip(axes, rows)):
+        ax.plot(result.t_hours, values, "k-", lw=1.2)
+        ax.set_ylabel(label)
+        if limits is not None:
+            ax.set_ylim(*limits[i])
+    if shade_sleep:
+        _shade_sleep(axes, result)
+
+    axes[-1].set_xlim(0, hours)
+    axes[-1].xaxis.set_major_locator(MultipleLocator(12))
+    axes[-1].set_xlabel("t (h)")
+    fig.tight_layout()
+    return fig
+
+
+# ------------------------------------------------------------- hysteresis
 
 def hysteresis_loop(model, low, high, rate_per_hour):
     """Ramp D from low to high and back once; return (D, V_m) along the way.
@@ -37,21 +97,21 @@ def hysteresis_loop(model, low, high, rate_per_hour):
     return result.D, result.V_m
 
 
-def _mark_points(ax, D_slow, V_slow, D0, high):
+def _mark_points(ax, D_slow, V_slow, D0, high, low):
     """Mark A (only sleep exists) and B (bistable, but on the sleep branch).
 
     Both points are taken on the way down of the slow nominal loop.
     """
     going_down = np.arange(len(D_slow)) > np.argmax(D_slow)
-    for name, D_point in (("A", high - 0.03), ("B", D0)):
+    for name, D_point in (("A", high - 0.05 * (high - low)), ("B", D0)):
         i = np.argmin(np.abs(D_slow - D_point) + 1e3 * ~going_down)
         ax.plot(D_slow[i], V_slow[i], "ko", ms=4)
         ax.annotate(name, (D_slow[i], V_slow[i]), xytext=(0, -14), textcoords="offset points", ha="center")
 
 
-def _add_inset(ax, model):
-    """Inset: V_m over 48 h with the sinusoidal drive D = 0.77 + 0.42 cos(wt)."""
-    sine_model = ExternalDriveModel(sinusoidal_profile(0.77, 0.42), model.params)
+def _add_inset(ax, model, mean, amplitude):
+    """Inset: V_m over 48 h with the sinusoidal drive D = mean + amplitude cos(wt)."""
+    sine_model = ExternalDriveModel(sinusoidal_profile(mean, amplitude), model.params)
     result = sine_model.run(2 * DAY, settle_days=3)
     inset = ax.inset_axes([0.1, 0.1, 0.35, 0.3])
     inset.plot(result.t_hours, result.V_m, "k-", lw=1)
@@ -62,75 +122,95 @@ def _add_inset(ax, model):
     inset.tick_params(labelsize=7)
 
 
-def figure_3(model):
-    """Hysteresis of V_m against an externally ramped drive D."""
-    D0, _ = D0_and_DF(model)
-    low, high = 0.7, 1.3
+def figure_hysteresis(model, low=None, high=None, rates=(0.02, 0.5), narrow_K1=None, inset_drive=None):
+    """Hysteresis of V_m against an externally ramped drive D (2007 Fig. 3).
 
-    # narrower loop: smaller mutual inhibition, nu_vm = nu_mv given by K1 = -7.5 mV
-    nu_narrow = coupling_from_K1(model, -7.5)
-    narrow = model.with_params(nu_vm=nu_narrow, nu_mv=nu_narrow)
+    low, high    range of the ramp in mV. By default three half-widths of the loop either side of its centre.
+    rates        slow and fast ramp rate in mV/h.
+    narrow_K1    if given, add a slow loop with weaker mutual inhibition, nu_vm = nu_mv set
+                 so that the wake root is K1 (mV). Only meaningful when nu_vm = nu_mv (2007).
+    inset_drive  if given, (mean, amplitude) in mV of a sinusoidal drive shown in an inset.
+    """
+    D0, DF = D0_and_DF(model)
+    if low is None:
+        low = D0 - 3 * DF
+    if high is None:
+        high = D0 + 3 * DF
+    slow, fast = rates
+
+    curves = [
+        (model, slow, "--", rf"$\pm{slow}$ mV h$^{{-1}}$"),
+        (model, fast, ":", rf"$\pm{fast}$ mV h$^{{-1}}$"),
+    ]
+    if narrow_K1 is not None:
+        nu_narrow = coupling_from_K1(model, narrow_K1)
+        narrow = model.with_params(nu_vm=nu_narrow, nu_mv=nu_narrow)
+        curves.append((narrow, slow, "-", rf"$\pm{slow}$ mV h$^{{-1}}$, $K_1={narrow_K1}$ mV"))
 
     fig, ax = plt.subplots(figsize=(6.5, 5))
-    curves = [
-        (model, 0.02, "--", r"$\pm0.02$ mV h$^{-1}$, $K_1=-8.0$ mV"),
-        (model, 0.5, ":", r"$\pm0.5$ mV h$^{-1}$, $K_1=-8.0$ mV"),
-        (narrow, 0.02, "-", r"$\pm0.02$ mV h$^{-1}$, $K_1=-7.5$ mV"),
-    ]
     loops = []
     for loop_model, rate, style, label in curves:
         D, V_m = hysteresis_loop(loop_model, low, high, rate)
         loops.append((D, V_m))
         ax.plot(D, V_m, color="k", ls=style, lw=1.2, label=label)
 
-    _mark_points(ax, *loops[0], D0, high)
+    _mark_points(ax, *loops[0], D0, high, low)
 
-    ax.annotate("Wake", (low + 0.02, 0.2))
-    ax.annotate("Sleep", (high - 0.1, -6.2))
-    ax.annotate("", xy=(0.9, 1.3), xytext=(0.8, 1.3), arrowprops={"arrowstyle": "->"})
-    ax.annotate("", xy=(1.1, -8.3), xytext=(1.2, -8.3), arrowprops={"arrowstyle": "->"})
+    ax.annotate("Wake", (0.03, 0.86), xycoords="axes fraction")
+    ax.annotate("Sleep", (0.83, 0.26), xycoords="axes fraction")
+    ax.annotate("", xy=(0.33, 0.95), xytext=(0.17, 0.95), xycoords="axes fraction", arrowprops={"arrowstyle": "->"})
+    ax.annotate("", xy=(0.67, 0.06), xytext=(0.83, 0.06), xycoords="axes fraction", arrowprops={"arrowstyle": "->"})
 
     ax.set_xlim(low, high)
-    ax.set_ylim(-9, 2)
+    V_all = np.concatenate([V for _, V in loops])
+    ax.set_ylim(V_all.min() - 0.2 * np.ptp(V_all), V_all.max() + 0.25 * np.ptp(V_all))
     ax.set_xlabel(r"$D$ (mV)")
     ax.set_ylabel(r"$V_m$ (mV)")
-    ax.yaxis.set_major_locator(MultipleLocator(2))
     ax.legend(frameon=False, loc="upper right", fontsize=8)
 
-    _add_inset(ax, model)
+    if inset_drive is not None:
+        _add_inset(ax, model, *inset_drive)
     fig.tight_layout()
     return fig
 
 
-# ---------------------------------------------------------------- figure 5
+def figure_daily_loop(model):
+    """V_m against the drive D over one normal day (2008 Fig. 12).
 
-def figure_5(model, hours=72):
-    """V_m, V_v and H over `hours` hours of the settled nominal cycle."""
-    result = model.run(hours * HOUR)
+    Black: the full model going round its loop once a day. Grey: the resting states of
+    the switch for a fixed D (dotted where unstable). Dashed verticals: the two folds.
+    """
+    day = model.run(DAY, dt_out=10.0)
+    _, V_m, D = s_curve(model, np.arange(-25.0, 10.0, 0.01))
+    lower, upper = fold_drives(model)
+    i_max, i_min = np.flatnonzero(np.diff(np.sign(np.diff(D))) != 0)[:2] + 1
 
-    fig, axes = plt.subplots(3, 1, figsize=(7, 6.5), sharex=True)
-    rows = [
-        (result.V_m, r"$V_m$ (mV)", (-20, 5)),
-        (result.V_v, r"$V_v$ (mV)", (-15, 10)),
-        (result.H, r"$H$ (nM)", (10, 17)),
-    ]
-    for ax, (values, label, limits) in zip(axes, rows):
-        ax.plot(result.t_hours, values, "k-", lw=1.2)
-        ax.set_ylabel(label)
-        ax.set_ylim(*limits)
-        ax.yaxis.set_major_locator(MultipleLocator(5))
+    fig, ax = plt.subplots(figsize=(6.5, 5))
+    ax.plot(D[:i_max + 1], V_m[:i_max + 1], color="0.6", lw=3, label="resting states (fixed $D$)")
+    ax.plot(D[i_max:i_min + 1], V_m[i_max:i_min + 1], color="0.6", lw=1.5, ls=":")
+    ax.plot(D[i_min:], V_m[i_min:], color="0.6", lw=3)
+    ax.plot(day.D, day.V_m, "k-", lw=1.2, label="full model, one day")
+    for fold, name in ((lower, r"$D_1$"), (upper, r"$D_2$")):
+        ax.axvline(fold, color="k", ls="--", lw=0.8)
+        ax.annotate(name, (fold, 0.08), xycoords=("data", "axes fraction"), xytext=(-18, 0), textcoords="offset points")
 
-    axes[-1].set_xlim(0, hours)
-    axes[-1].xaxis.set_major_locator(MultipleLocator(12))
-    axes[-1].set_xlabel("t (h)")
+    margin = 0.08 * np.ptp(day.D)
+    ax.set_xlim(day.D.min() - margin, day.D.max() + margin)
+    ax.set_ylim(day.V_m.min() - 2, day.V_m.max() + 2)
+    ax.annotate("Wake", (0.05, 0.83), xycoords="axes fraction")
+    ax.annotate("Sleep", (0.85, 0.3), xycoords="axes fraction")
+    ax.set_xlabel(r"$D$ (mV)")
+    ax.set_ylabel(r"$V_m$ (mV)")
+    ax.legend(frameon=False, fontsize=8, loc="lower left", bbox_to_anchor=(0.12, 0.0))
     fig.tight_layout()
     return fig
 
 
-# ---------------------------------------------------------------- figure 7
+# ---------------------------------------------------- parameter sensitivity
 
 # (panel, label, parameter name, values). mu and chi are in seconds in ModelParameters.
-SWEEPS = [
+# These are the values of Fig. 7 of the 2007 paper.
+SWEEPS_2007 = [
     ("a", r"$\nu_{vm}$", "nu_vm", [-1.6, -2.3]),
     ("b", r"$\nu_{mv}$", "nu_mv", [-1.6, -2.3]),
     ("c", r"$A$", "A", [0.0, 0.5, 1.5]),
@@ -139,25 +219,35 @@ SWEEPS = [
     ("f", r"$\mu$", "mu", [9.4e-4 * HOUR, 1.1e-3 * HOUR]),
     ("g", r"$\chi$", "chi", [9.4 * HOUR, 12.3 * HOUR]),
 ]
+# y limits of the V_m, V_v and H rows that go with SWEEPS_2007
+SWEEP_LIMITS_2007 = ((-12, 2), (-14, 3), (5, 18))
+
+# The 2008 paper only varies the clearance time chi (its Fig. 8), over the constrained range of Table 1.
+SWEEPS_2008 = [
+    ("a", r"$\chi$", "chi", [34 * HOUR, 72 * HOUR]),
+]
 
 # line style of the 1st, 2nd and 3rd non-nominal value in each panel
 LINE_STYLES = ["--", ":", "-."]
 
 
-def run_sweeps(model, duration=DAY):
-    """Run the nominal model and every sweep in SWEEPS.
+def run_sweeps(model, sweeps=SWEEPS_2007, duration=DAY):
+    """Run the nominal model and every sweep in `sweeps`.
 
     Returns (nominal_result, {parameter name: [result for each value]}).
     """
     nominal = model.run(duration)
-    sweep_results = {name: parameter_sweep(model, name, values, duration) for _, _, name, values in SWEEPS}
+    sweep_results = {name: parameter_sweep(model, name, values, duration) for _, _, name, values in sweeps}
     return nominal, sweep_results
 
 
-def figure_7(nominal, sweep_results):
-    """One column per swept parameter; rows are V_m, V_v and H over a day."""
-    fig, axes = plt.subplots(3, len(SWEEPS), figsize=(2.1 * len(SWEEPS), 6.5), sharex=True, sharey="row")
-    for column, (panel, label, name, values) in enumerate(SWEEPS):
+def figure_sweeps(nominal, sweep_results, sweeps=SWEEPS_2007, limits=None):
+    """One column per swept parameter; rows are V_m, V_v and H over a day (2007 Fig. 7).
+
+    limits is an optional list of three (low, high) pairs for the rows.
+    """
+    fig, axes = plt.subplots(3, len(sweeps), figsize=(max(2.1 * len(sweeps), 4), 6.5), sharex=True, sharey="row", squeeze=False)
+    for column, (panel, label, name, values) in enumerate(sweeps):
         for row, variable in enumerate(("V_m", "V_v", "H")):
             ax = axes[row, column]
             ax.plot(nominal.t_hours, nominal.variable(variable), "k-", lw=1.2)
@@ -166,10 +256,10 @@ def figure_7(nominal, sweep_results):
         axes[0, column].set_title(f"({panel}) {label}")
 
     row_labels = (r"$V_m$ (mV)", r"$V_v$ (mV)", r"$H$ (nM)")
-    row_limits = ((-12, 2), (-14, 3), (5, 18))
-    for ax, label, limits in zip(axes[:, 0], row_labels, row_limits):
+    for row, (ax, label) in enumerate(zip(axes[:, 0], row_labels)):
         ax.set_ylabel(label)
-        ax.set_ylim(*limits)
+        if limits is not None:
+            ax.set_ylim(*limits[row])
     for ax in axes[-1]:
         ax.set_xlim(0, 24)
         ax.set_xticks([6, 18])
@@ -178,12 +268,60 @@ def figure_7(nominal, sweep_results):
     return fig
 
 
-def print_sleep_table(nominal, sweep_results):
+def print_sleep_table(nominal, sweep_results, sweeps=SWEEPS_2007):
     """Print hours of sleep per day for the nominal run and each swept value."""
     print(f"nominal: {nominal.sleep_hours_per_day():.1f} h")
-    for panel, _, name, values in SWEEPS:
+    for panel, _, name, values in sweeps:
         listed = ", ".join(f"{v:.3g} -> {r.sleep_hours_per_day():.1f} h" for v, r in zip(values, sweep_results[name]))
         print(f"({panel}) {name}: {listed}")
+
+
+# ------------------------------------------------------- sleep deprivation
+
+def figure_deprivation(model, hours_awake=80, days_before=1, days_after=3):
+    """Forced wake and recovery (2008 Fig. 5): V_m, V_v, H and the excess of H over a normal day.
+
+    Solid: the deprived model. Dashed: the normal cycle. Grey: sleep of the deprived model.
+    """
+    result = sleep_deprivation(model, hours_awake, days_before, days_after)
+    normal = model.run(result.t[-1])  # same time points, no deprivation
+
+    fig, axes = plt.subplots(4, 1, figsize=(7, 7.5), sharex=True)
+    rows = [
+        (result.V_m, normal.V_m, r"$V_m$ (mV)"),
+        (result.V_v, normal.V_v, r"$V_v$ (mV)"),
+        (result.H, normal.H, r"$H$ (nM)"),
+        (result.H - normal.H, None, r"$\Delta H$ (nM)"),
+    ]
+    for ax, (values, reference, label) in zip(axes, rows):
+        if reference is not None:
+            ax.plot(normal.t_hours, reference, "k--", lw=0.8)
+        ax.plot(result.t_hours, values, "k-", lw=1.2)
+        ax.set_ylabel(label)
+    _shade_sleep(axes, result)
+
+    axes[-1].set_xlim(0, result.t_hours[-1])
+    axes[-1].xaxis.set_major_locator(MultipleLocator(24))
+    axes[-1].set_xlabel("t (h)")
+    fig.tight_layout()
+    return fig
+
+
+def figure_recovery_sleep(model, hours_awake=np.arange(40, 201, 10), nights=3):
+    """Length of the first sleep episodes of recovery against the length of deprivation (2008 Fig. 6)."""
+    sleep = np.array([recovery_sleep(model, hours, nights) for hours in hours_awake])
+
+    fig, ax = plt.subplots(figsize=(6, 4.5))
+    names = ("1st night", "2nd night", "3rd night", "4th night", "5th night")
+    for night, style in zip(range(nights), ["-", "--", ":", "-.", (0, (1, 3))]):
+        ax.plot(hours_awake, sleep[:, night], color="k", ls=style, lw=1.2, label=names[night])
+    ax.axhline(model.run(DAY).sleep_hours_per_day(), color="0.6", lw=0.8)
+    ax.set_xlim(hours_awake[0], hours_awake[-1])
+    ax.set_xlabel("Deprivation (h)")
+    ax.set_ylabel("Sleep (h)")
+    ax.legend(frameon=False, fontsize=8)
+    fig.tight_layout()
+    return fig
 
 
 # ---------------------------------------------------------------- Step 3
