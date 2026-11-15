@@ -4,6 +4,7 @@ Submodules:
   parameters  units (HOUR, DAY), the ModelParameters dataclass, NOMINAL (2007 Table 2) and PARAMS_2008 (2008 Table 1)
   model       sigmoid, SleepWakeModel (2007), Model2008, ExternalDriveModel, SimulationResult, parameter_sweep
   profiles    drive profiles of time: constant, sinusoidal and sawtooth
+  pharmacology  oral drug profile scaled by EC50 and Hill blockade
   analysis    steady state analysis of the VLPO-MA switch (folds, D0 and D_F, K_v1, K_v2)
   protocols   sleep deprivation and recovery (held_awake, sleep_deprivation, recovery_sleep)
 
@@ -17,9 +18,11 @@ from .model import (
     SleepWakeModel,
     ExternalDriveModel,
     Model2008,
+    OrexinAntagonistModel,
     parameter_sweep,
 )
 from .profiles import constant_profile, sinusoidal_profile, sawtooth_profile
+from .pharmacology import oral_dose_profile, hill_blockade
 from .analysis import (
     f_v,
     asymptote_wake,
@@ -39,7 +42,8 @@ from .protocols import waking_values, held_awake, sleep_deprivation, recovery_sl
 
 __all__ = [
     "HOUR", "DAY", "ModelParameters", "NOMINAL", "PARAMS_2008",
-    "sigmoid", "SimulationResult", "SleepWakeModel", "ExternalDriveModel", "Model2008", "parameter_sweep",
+    "Model2008", "OrexinAntagonistModel", "oral_dose_profile", "hill_blockade",
+    "sigmoid", "SimulationResult", "SleepWakeModel", "ExternalDriveModel", "parameter_sweep",
     "constant_profile", "sinusoidal_profile", "sawtooth_profile",
     "f_v", "asymptote_wake", "asymptote_sleep", "turning_points", "fold_drives",
     "D0_and_DF", "K_v1", "K_v2", "coupling_from_K1", "s_curve", "tipping_points", "tipping_map", "critical_A",

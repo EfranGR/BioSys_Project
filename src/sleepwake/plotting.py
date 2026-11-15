@@ -1,9 +1,9 @@
 """Figures for the Phillips & Robinson sleep-wake model (2007 and 2008 papers),
-the sleep-per-day table and the (A, D) tipping-point map of Step 3.
+the sleep-per-day table, the (A, D) tipping-point map of Step 3 and the drug
+input of Step 4.
 
-Every figure function takes a model, so the same code draws the 2007 and the
-2008 parameter sets. Each one returns a matplotlib Figure. Saving is separate,
-see `save`.
+Each figure function takes a model (or results) and returns a matplotlib
+Figure. Saving is separate, see `save`.
 """
 from pathlib import Path
 
@@ -445,3 +445,25 @@ def check_fulcher_points(model):
         ok = "OK" if region == fulcher else "DIFFERENT"
         print(f"{name:>5} {D:5.2f} {A:5.2f} {wake_line:10.3f} {sleep_line:11.3f} "
               f"{region:>11} {fulcher:>9}  {ok}")
+
+
+def figure_drug_input(model, hours=48):
+    """Drug level scaled by EC50, blockade and MA input (plan eqs 8-10)."""
+    t = np.linspace(0.0, hours * HOUR, 2001)
+    fig, axes = plt.subplots(3, 1, figsize=(7, 6.5), sharex=True)
+    rows = [
+        (model.concentration_function(t), r"$c$ (scaled by $EC_{50}$)"),
+        (model.blockade(t), r"$E$"),
+        (model.ach_input(t), r"$A$ (mV)"),
+    ]
+    for ax, (values, label) in zip(axes, rows):
+        ax.plot(t / HOUR, values, "k-", lw=1.2)
+        ax.set_ylabel(label)
+    axes[1].set_ylim(0, 1)
+    axes[2].axhline(model.params.A, color="0.5", ls="--", label=r"untreated $A_0$")
+    axes[2].legend(frameon=False)
+    axes[-1].set_xlim(0, hours)
+    axes[-1].xaxis.set_major_locator(MultipleLocator(6))
+    axes[-1].set_xlabel("t (h)")
+    fig.tight_layout()
+    return fig
