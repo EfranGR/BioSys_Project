@@ -140,166 +140,162 @@ def critical_A(model, low=0.0, high=1.5, tol=1e-4):
     return high
 
 
-# -------------------------------------------
-# Step 5: Sleep-cycle analysis after warm-up
-# -------------------------------------------
-
-
 def _format_clock_time(t, clock_offset_hours=0.0):
-    """Convert simulation time in seconds to HH:MM."""
-    hours = (t / HOUR + clock_offset_hours) % 24.0
-    total_minutes = int(round(hours * 60)) % (24 * 60)
-
-    hh = total_minutes // 60
-    mm = total_minutes % 60
-
-    return f"{hh:02d}:{mm:02d}"
+    """Segundos de simulación -> 'HH:MM' (reloj = t/3600 + offset, módulo 24 h)."""
+    minutes = int(round(((t / HOUR + clock_offset_hours) % 24.0) * 60)) % (24 * 60)
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
-def _sleep_intervals(t, Vm, sleep_threshold=-5.0):
+def _crossings(t, x, threshold):
+    """Cruces de `x` con `threshold` por interpolación lineal.
+
+    Devuelve (bedtimes, wakes): cruces descendentes (vigilia->sueño) y
+    ascendentes (sueño->vigilia). Nunca crea cruces en los extremos.
     """
-    Detect complete sleep intervals using Vm < sleep_threshold.
+    asleep = x < threshold
+    down = np.where(~asleep[:-1] & asleep[1:])[0]
+    up = np.where(asleep[:-1] & ~asleep[1:])[0]
 
-    Only actual threshold crossings are used.
-    Incomplete intervals at the simulation boundaries are ignored.
-    """
-    asleep = Vm < sleep_threshold
-    intervals = []
+    def interp(i):
+        f = (threshold - x[i]) / (x[i + 1] - x[i])
+        return t[i] + f * (t[i + 1] - t[i])
 
-    sleep_start = None
-
-    for i in range(len(t) - 1):
-
-        if not asleep[i] and asleep[i + 1]:
-            # Actual Wake -> Sleep transition
-            fraction = (
-                (sleep_threshold - Vm[i])
-                / (Vm[i + 1] - Vm[i])
-            )
-
-            sleep_start = (
-                t[i] + fraction * (t[i + 1] - t[i])
-            )
-
-        elif asleep[i] and not asleep[i + 1]:
-            # Actual Sleep -> Wake transition
-            fraction = (
-                (sleep_threshold - Vm[i])
-                / (Vm[i + 1] - Vm[i])
-            )
-
-            wake_time = (
-                t[i] + fraction * (t[i + 1] - t[i])
-            )
-
-            if sleep_start is not None:
-                intervals.append((sleep_start, wake_time))
-
-            sleep_start = None
-
-    # Do NOT artificially close an interval at t[-1].
-    return intervals
+    return interp(down), interp(up)
 
 
 def measure_sleep_cycle(
     result,
-    sleep_threshold=-5.0,
+    sleep_threshold=None,
     clock_offset_hours=0.0,
+    anchor_wake_clock=7.0,
+    period=DAY,
+    period_tol_s=120.0,
+    verbose=True,
 ):
+    """Mide el último ciclo completo [bedtime, bedtime] de `result`.
+
+    Referencia temporal
+    -------------------
+    run() asienta un número entero de días y reinicia t en 0, así que t=0 es
+    medianoche del reloj del modelo (C_max a t=alpha=16 h): clock_offset_hours=0.
+
+    anchor_wake_clock: el artículo de 2008 fija el despertar en las 07:00 y
+    deduce la hora de acostarse. Además del reloj del modelo se devuelven las
+    horas con ese ancla (bedtime_anchored / wake_anchored); pasa None para omitirlo.
     """
-    Measure sleep duration, bedtime, wake time and H range
-    over the final 24-hour cycle of a simulation.
-
-    Assumes:
-        result.t  : simulation time in seconds
-        result.V_m: MA membrane potential in mV
-        result.H  : somnogen concentration in nM
-
-    Sleep is defined by Vm < sleep_threshold.
-    """
-
     t = np.asarray(result.t, dtype=float)
     Vm = np.asarray(result.V_m, dtype=float)
+    Vv = np.asarray(result.V_v, dtype=float)
     H = np.asarray(result.H, dtype=float)
 
-    if not (len(t) == len(Vm) == len(H)):
-        raise ValueError("t, V_m and H must have the same length.")
-
+    if not (len(t) == len(Vm) == len(Vv) == len(H)):
+        raise ValueError("t, V_m, V_v y H deben tener la misma longitud.")
     if len(t) < 2 or np.any(np.diff(t) <= 0):
-        raise ValueError("Simulation times must be strictly increasing.")
+        raise ValueError("Los tiempos deben ser estrictamente crecientes.")
 
-    if t[-1] - t[0] < DAY:
-        raise ValueError(
-            "At least 24 hours of post-warm-up simulation are required."
+    if sleep_threshold is None:
+        signal, thr, criterion = Vm - Vv, 0.0, "V_m < V_v"
+    else:
+        signal, thr, criterion = Vm, float(sleep_threshold), f"V_m < {sleep_threshold:g} mV"
+
+    warnings = []
+    dt_med = float(np.median(np.diff(t)))
+    if dt_med > 60.0:
+        warnings.append(
+            f"Muestreo grueso (dt mediano {dt_med:.0f} s): H_min/H_max pierden precisión."
         )
 
-    # Select the final 24-hour window
-    t_start = t[-1] - DAY
-    mask = (t >= t_start) & (t <= t[-1])
-
-    H_cycle = H[mask]
-
-    # Detect sleep intervals using the complete available trajectory
-    intervals = _sleep_intervals(t, Vm, sleep_threshold)
-
-    # Keep only complete sleep episodes within the final 24 hours
-    # Select the most recent complete sleep episode
-    if not intervals:
+    bed, wake = _crossings(t, signal, thr)
+    if len(bed) < 2:
         raise ValueError(
-            "No complete sleep episode detected. "
-            "Check the sleep threshold and simulation duration."
+            f"Hacen falta >=2 acostarse para cerrar un ciclo; hay {len(bed)}. "
+            "Simula más días (>=2 tras el warm-up) o revisa el criterio."
         )
 
-    bedtime_seconds, wake_seconds = intervals[-1]
-    sleep_duration = (wake_seconds - bedtime_seconds) / HOUR
+    b0, b1 = bed[-2], bed[-1]  # último ciclo cerrado
+    w_in = wake[(wake > b0) & (wake < b1)]
+    if len(w_in) != 1:
+        raise ValueError(
+            f"Se esperaba 1 despertar entre t={b0 / HOUR:.2f} h y {b1 / HOUR:.2f} h; "
+            f"hay {len(w_in)}. Revisa el criterio o la dinámica."
+        )
+    w = float(w_in[0])
+    duration_h = (w - b0) / HOUR
+    cycle_len = b1 - b0
 
-    bedtime = _format_clock_time(
-        bedtime_seconds, clock_offset_hours
-    )
+    # H en el mismo ciclo, con extremos interpolados
+    inside = (t > b0) & (t < b1)
+    H_win = np.concatenate(([np.interp(b0, t, H)], H[inside], [np.interp(b1, t, H)]))
+    H_min, H_max = float(H_win.min()), float(H_win.max())
 
-    wake_time = _format_clock_time(
-        wake_seconds, clock_offset_hours
-    )
+    # Comprobaciones de calidad
+    if abs(cycle_len - period) > period_tol_s:
+        warnings.append(
+            f"Ciclo de {cycle_len / HOUR:.3f} h != {period / HOUR:.1f} h: "
+            "posible régimen no periódico o warm-up insuficiente."
+        )
+    if len(bed) >= 3:
+        w_prev = wake[(wake > bed[-3]) & (wake < bed[-2])]
+        if len(w_prev) == 1:
+            d_prev = (w_prev[0] - bed[-3]) / HOUR
+            if abs(d_prev - duration_h) > 0.05:
+                warnings.append(
+                    f"Duración del ciclo anterior {d_prev:.3f} h vs {duration_h:.3f} h: "
+                    "aún no es periódico."
+                )
+    else:
+        warnings.append("Solo 2 acostarse: no se pudo comparar con el ciclo anterior.")
 
-    H_min = np.min(H_cycle)
-    H_max = np.max(H_cycle)
-
-    results = {
-        "sleep_duration_h": sleep_duration,
-        "bedtime": bedtime,
-        "wake_time": wake_time,
+    stats = {
+        "criterion": criterion,
+        "sleep_duration_h": duration_h,
+        "bedtime": _format_clock_time(b0, clock_offset_hours),
+        "wake_time": _format_clock_time(w, clock_offset_hours),
+        "bedtime_s": float(b0),
+        "wake_s": w,
+        "cycle_length_h": cycle_len / HOUR,
         "H_min_nM": H_min,
         "H_max_nM": H_max,
+        "H_range_nM": H_max - H_min,
+        "warnings": warnings,
     }
+    if anchor_wake_clock is not None:
+        shift = anchor_wake_clock - ((w / HOUR + clock_offset_hours) % 24.0)
+        stats["bedtime_anchored"] = _format_clock_time(b0, clock_offset_hours + shift)
+        stats["wake_anchored"] = _format_clock_time(w, clock_offset_hours + shift)
 
-    print("\n--- Sleep-wake analysis (final 24 hours) ---")
-    print(f"Sleep duration : {sleep_duration:.2f} h")
-    print(f"Bedtime        : {bedtime}")
-    print(f"Wake time      : {wake_time}")
-    print(f"H minimum      : {H_min:.4f} nM")
-    print(f"H maximum      : {H_max:.4f} nM")
-    print(f"H range        : {H_max - H_min:.4f} nM")
+    if verbose:
+        print("--- Sleep-wake analysis (one full cycle, bedtime to bedtime) ---")
+        print(f"Criterion      : {criterion}")
+        print(f"Sleep duration : {duration_h:.2f} h")
+        print(f"Bedtime        : {stats['bedtime']}  (model clock, t=0 at midnight)")
+        print(f"Wake time      : {stats['wake_time']}")
+        if anchor_wake_clock is not None:
+            print(f"Anchored clock : bed {stats['bedtime_anchored']}, wake {stats['wake_anchored']} "
+                  f"(wake fixed at {anchor_wake_clock:05.2f} h, as in the paper)")
+        print(f"Cycle length   : {cycle_len / HOUR:.3f} h")
+        print(f"H minimum      : {H_min:.4f} nM")
+        print(f"H maximum      : {H_max:.4f} nM")
+        print(f"H range        : {H_max - H_min:.4f} nM")
+        for msg in warnings:
+            print("WARNING:", msg)
+    return stats
 
-    return results
 
 def run_sleep_analysis(
     model,
-    analysis_days=2,
-    sleep_threshold=-5.0,
+    analysis_days=4,
+    sleep_threshold=None,
     clock_offset_hours=0.0,
 ):
-    
-    """
-    Run the model after its built-in warm-up and analyse
-    the final 24-hour sleep-wake cycle.
-    """
+    """Run the model after its built-in warm-up and measure one full cycle.
 
+    4 days give 3-4 bedtimes, enough to close a cycle and compare it with the previous one.
+    """
     result = model.run(analysis_days * DAY)
-
     stats = measure_sleep_cycle(
         result,
         sleep_threshold=sleep_threshold,
         clock_offset_hours=clock_offset_hours,
     )
-
     return result, stats

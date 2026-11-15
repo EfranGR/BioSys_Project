@@ -9,6 +9,8 @@ from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MultipleLocator
+from matplotlib.ticker import FixedLocator
+from .deprivation import simulate_deprivation
 
 from .parameters import HOUR, DAY
 from .model import ExternalDriveModel, parameter_sweep, ExternalDriveModel2008
@@ -462,3 +464,63 @@ def check_fulcher_points(model):
         ok = "OK" if region == fulcher else "DIFFERENT"
         print(f"{name:>5} {D:5.2f} {A:5.2f} {wake_line:10.3f} {sleep_line:11.3f} "
               f"{region:>11} {fulcher:>9}  {ok}")
+
+"""Figura 5 de Phillips & Robinson (2008): privación de 80 h y recuperación.
+
+Para integrarlo en plotting.py:
+  1. añade estas importaciones al principio (si no están):
+         from matplotlib.ticker import MultipleLocator, FixedLocator
+         from .deprivation import simulate_deprivation
+  2. pega la función figure_5_2008 al final del archivo.
+"""
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.ticker import MultipleLocator, FixedLocator
+
+from .deprivation import simulate_deprivation
+
+
+def figure_5_2008(model, start_h=40.0, release_h=120.0, end_h=192.0, waking_values=None):
+    """Fig. 5 (2008): V_m, V_v, H y dH en un protocolo de privación de ~80 h.
+
+    Continua: protocolo (ciclo normal, privación con V_v y V_m fijos, recuperación).
+    Discontinua: ciclo normal sin privación. Sombreado: periodos de sueño del
+    protocolo (V_m < V_v). Tiempo del artículo: t = 0 es el máximo circadiano.
+    """
+    r = simulate_deprivation(model, start_h=start_h, release_h=release_h,
+                             end_h=end_h, waking_values=waking_values)
+
+    fig, axes = plt.subplots(4, 1, figsize=(7, 8.5), sharex=True)
+    panels = [
+        ("a", r.V_m, r.V_m_base, r"$V_m$ (mV)", (-40, 5), [-30, -15, 0]),
+        ("b", r.V_v, r.V_v_base, r"$V_v$ (mV)", (-17, 7), [-15, -5, 5]),
+        ("c", r.H, r.H_base, r"$H$ (nM)", (10, 22), [10, 15, 20]),
+        ("d", r.dH, None, r"$\Delta H$ (nM)", (0, max(8.0, 1.1 * float(r.dH.max()))), [0, 5]),
+    ]
+    for ax, (letter, y, y_base, label, limits, ticks) in zip(axes, panels):
+        if y_base is not None:
+            ax.plot(r.t_h, y_base, color="k", ls="--", lw=0.9)
+        ax.plot(r.t_h, y, color="k", lw=1.2)
+        ax.set_ylabel(label)
+        ax.set_ylim(*limits)
+        ax.yaxis.set_major_locator(FixedLocator(ticks))
+        ax.text(0.015, 0.82, letter, transform=ax.transAxes, fontsize=12, fontweight="bold")
+
+    # sombreado: periodos de sueño del protocolo
+    edges = np.flatnonzero(np.diff(r.asleep.astype(int)))
+    starts = list(r.t_h[edges[r.asleep[edges + 1]]]) if len(edges) else []
+    ends = list(r.t_h[edges[~r.asleep[edges + 1]]]) if len(edges) else []
+    if r.asleep[0]:
+        starts.insert(0, r.t_h[0])
+    if r.asleep[-1]:
+        ends.append(r.t_h[-1])
+    for a, b in zip(starts, ends):
+        for ax in axes:
+            ax.axvspan(a, b, color="0.85", zorder=0, lw=0)
+
+    axes[-1].set_xlim(r.t_h[0], r.t_h[-1])
+    axes[-1].xaxis.set_major_locator(MultipleLocator(24))
+    axes[-1].set_xlabel("t (h)")
+    fig.tight_layout()
+    fig.deprivation_result = r          # para inspeccionar los datos desde el notebook
+    return fig
