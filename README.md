@@ -1,6 +1,6 @@
 # Sleep-wake switch model
 
-This project reproduces Figures 3, 5 and 7 of Phillips and Robinson (2007), "A quantitative model of sleep-wake dynamics based on the physiology of the brainstem ascending arousal system", *Journal of Biological Rhythms* 22(2):167-179. The model has three state variables: the mean voltages of the VLPO and the monoaminergic (MA) group, which inhibit each other and form a wake-sleep switch, and a somnogen level that builds up while the MA group is active. A circadian input and the somnogen push the switch between wake and sleep. The code is written so that the model can later be extended, for example with a drug acting on the input to the MA group.
+This project reproduces two papers with one code base. The first is Phillips and Robinson (2007), "A quantitative model of sleep-wake dynamics based on the physiology of the brainstem ascending arousal system", *Journal of Biological Rhythms* 22(2):167-179. The second is Phillips and Robinson (2008), "Sleep deprivation in a quantitative physiologically based model of the ascending arousal system", *Journal of Theoretical Biology* 255:413-423, which keeps the equations and retunes the parameters. The model has three state variables: the mean voltages of the VLPO and the monoaminergic (MA) group, which inhibit each other and form a wake-sleep switch, and a somnogen level that builds up while the MA group is active. A circadian input and the somnogen push the switch between wake and sleep. The code is written so that the model can later be extended, for example with a drug acting on the input to the MA group.
 
 The equations, parameters and analysis functions are described in [doc/model.md](doc/model.md).
 
@@ -25,18 +25,24 @@ The dependencies are numpy, scipy, matplotlib and ipykernel. To open the noteboo
 
 Run everything from the `src/` folder.
 
-Notebook: open `src/reproduce.ipynb` and run all cells. It walks through a check against section 3.1 of the paper, then builds Figures 3, 5 and 7.
+There is one notebook per paper, and both call the same functions with a different model:
+
+- `src/S1-2007_reproduce.ipynb` uses `SleepWakeModel()`. It checks the numbers of section 3.1 of the 2007 paper and builds its Figures 3, 5 and 7.
+- `src/S2-2008_reproduce_Healthy.ipynb` uses `Model2008()`. It builds the normal cycle of the 2008 paper, its daily loop (Fig. 12), the 80 h sleep deprivation (Fig. 5) and the recovery sleep (Figs 6 and 7).
+
+`doc/results.md` explains what was reproduced and what was not.
 
 Script:
 
 ```bash
 cd src
-python reproduce.py                      # all three figures
-python reproduce.py --figures 3 7        # a subset
+python reproduce.py                      # 2007 paper, Figures 3, 5 and 7
+python reproduce.py --figures 3 7        # a subset of the 2007 figures
+python reproduce.py --paper 2008         # 2008 paper
 python reproduce.py --output-dir out     # write somewhere else
 ```
 
-Each figure is saved as `figure_N.png` and `figure_N.pdf`, by default in `figures/` next to `src/`. The script also prints the sanity-check numbers (fold drives, K values, hours of sleep per day for each parameter sweep).
+Each figure is saved as png and pdf, by default in `figures/2007/` or `figures/2008_Healthy/`. The script also prints the check numbers (fold drives, K values, sleep length and times).
 
 ## Repository layout
 
@@ -44,21 +50,27 @@ Each figure is saved as `figure_N.png` and `figure_N.pdf`, by default in `figure
 environment.yml, requirements.txt
 doc/
   model.md                 model guide: equations, parameters, analysis
-  phillips-robinson-2007-....pdf   the paper
+  results.md               what we reproduced, in plain words
+  phillips-robinson-2007-....pdf   the 2007 paper
+  2008.pdf                 the 2008 paper
   Biosystems - Project (1).pdf     course project brief
-figures/                   generated figures (figure_3, 5, 7 as png and pdf)
+figures/2007/              figure_3, figure_5, figure_7
+figures/2008_Healthy/      cycle, daily_loop, deprivation_80h, recovery_sleep
 src/
-  reproduce.ipynb          narrative notebook
-  reproduce.py             command-line version
+  S1-2007_reproduce.ipynb          the 2007 paper
+  S2-2008_reproduce_Healthy.ipynb  the 2008 paper
+  reproduce.py             command-line version of both
   sleepwake/
     __init__.py            re-exports everything below
-    parameters.py          HOUR, DAY, ModelParameters, NOMINAL
-    model.py               sigmoid, SimulationResult, SleepWakeModel,
-                           ExternalDriveModel, parameter_sweep
+    parameters.py          HOUR, DAY, ModelParameters, NOMINAL (2007), PARAMS_2008
+    model.py               sigmoid, SimulationResult, SleepWakeModel (2007),
+                           Model2008, ExternalDriveModel, parameter_sweep
     profiles.py            constant_profile, sinusoidal_profile, sawtooth_profile
     analysis.py            f_v, asymptotes, turning points, folds, D0 and D_F,
                            K_v1, K_v2, coupling_from_K1
-    plotting.py            figure_3, figure_5, figure_7 and helpers
+    protocols.py           held_awake, sleep_deprivation, recovery_sleep
+    plotting.py            print_check, figure_cycle, figure_hysteresis, figure_daily_loop,
+                           figure_sweeps, figure_deprivation, figure_recovery_sleep
 ```
 
 
