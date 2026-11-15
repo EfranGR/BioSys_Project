@@ -12,7 +12,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import MultipleLocator
 
 from .parameters import HOUR, DAY
-from .model import ExternalDriveModel, parameter_sweep
+from .model import ExternalDriveModel, parameter_sweep, ExternalDriveModel2008
 from .profiles import constant_profile, sinusoidal_profile, sawtooth_profile
 from .analysis import D0_and_DF, fold_drives, K_v1, K_v2, coupling_from_K1, s_curve, tipping_points, tipping_map, critical_A
 from .protocols import sleep_deprivation, recovery_sleep
@@ -96,6 +96,28 @@ def hysteresis_loop(model, low, high, rate_per_hour):
     result = ExternalDriveModel(ramp, model.params).simulate(2 * ramp.half_period, start, dt_out=10.0)
     return result.D, result.V_m
 
+def hysteresis_loop_2008(model, low, high, rate_per_hour):
+    """Ramp D from low to high and back once; return (D, V_m).
+
+    The model first sits at D = low for 5 h.
+    """
+
+    ramp = sawtooth_profile(low, high, rate_per_hour)
+
+    start = ExternalDriveModel2008(
+        constant_profile(low),
+        model.params
+    ).simulate(5 * HOUR).final_state()
+
+    result = ExternalDriveModel2008(
+        ramp,
+        model.params
+    ).simulate(
+        2 * ramp.half_period,
+        start,
+        dt_out=10.0
+    )
+    return result.D, result.V_m
 
 def _mark_points(ax, D_slow, V_slow, D0, high, low):
     """Mark A (only sleep exists) and B (bistable, but on the sleep branch).
@@ -107,7 +129,6 @@ def _mark_points(ax, D_slow, V_slow, D0, high, low):
         i = np.argmin(np.abs(D_slow - D_point) + 1e3 * ~going_down)
         ax.plot(D_slow[i], V_slow[i], "ko", ms=4)
         ax.annotate(name, (D_slow[i], V_slow[i]), xytext=(0, -14), textcoords="offset points", ha="center")
-
 
 def _add_inset(ax, model, mean, amplitude):
     """Inset: V_m over 48 h with the sinusoidal drive D = mean + amplitude cos(wt)."""
@@ -174,6 +195,136 @@ def figure_hysteresis(model, low=None, high=None, rates=(0.02, 0.5), narrow_K1=N
     return fig
 
 
+def figure_3_2008(model):
+    """Plot the original 2008 hysteresis loop with paper annotations."""
+
+    low, high = 0.0, 3.5
+
+    D, V_m = hysteresis_loop_2008(
+        model, low, high, rate_per_hour=0.02
+    )
+
+    fig, ax = plt.subplots(figsize=(6.5, 5))
+
+    D1 = 1.438
+    D2 = 2.472
+
+    # Vertical threshold lines (drawn behind the hysteresis curve)
+    ax.axvline(
+        D1, color="gray", linestyle="--",
+        linewidth=0.8, zorder=1
+    )
+    ax.axvline(
+        D2, color="gray", linestyle="--",
+        linewidth=0.8, zorder=1
+    )
+
+    # Hysteresis curve (drawn in front of threshold lines)
+    ax.plot(
+        D, V_m,
+        color="black",
+        linewidth=1.3,
+        zorder=3
+    )
+
+    # Threshold labels
+    ax.text(D1 - 0.10, -18.0, r"$D_1$",
+            ha="center", va="top", fontsize=11)
+
+    ax.text(D2 - 0.08, -18.0, r"$D_2$",
+            ha="center", va="top", fontsize=11)
+
+    # State labels
+    ax.text(0.30, 1.8, "Wake", fontsize=10)
+    ax.text(2.85, -13.0, "Sleep", fontsize=10)
+    # Keep the hysteresis curve above the vertical threshold lines
+    ax.plot(D, V_m, color="black", linewidth=1.5, zorder=4)
+
+    # -------------------------------------------------
+    # Arrows following the four directions of the loop
+    # -------------------------------------------------
+    arrow_style = dict(
+    arrowstyle="-|>",
+    color="black",
+    linewidth=1.2,
+    mutation_scale=12,
+)
+
+    # Find the turning point of the triangular drive
+    peak = np.argmax(D)
+
+    # 1. Upper branch: Wake state, moving to the right
+    i = int(0.30 * peak)
+    j = int(0.38 * peak)
+
+    ax.annotate(
+        "",
+        xy=(D[j]+1, V_m[j]+0.3),
+        xytext=(D[i]+0.5, V_m[i]+0.3),
+        arrowprops=arrow_style,
+        zorder=6,
+    )
+
+    # 2. Right transition: Wake -> Sleep (downward)
+    # Find the steepest downward section before the peak
+    upper_diff = np.diff(V_m[:peak + 1])
+    j = np.argmin(upper_diff)
+
+    i0 = max(0, j - 8)
+    i1 = min(peak, j + 8)
+
+    ax.annotate(
+        "",
+        xy=(D[i1]+0.1, V_m[i1]+0.3),
+        xytext=(D[i0]+0.1, V_m[i0]+0.3),
+        arrowprops=arrow_style,
+        zorder=6,
+    )
+
+    # 3. Lower branch: Sleep state, moving left and slightly upward
+    n = len(D)
+    i = peak + int(0.30 * (n - peak))
+    j = peak + int(0.40 * (n - peak))
+
+    ax.annotate(
+        "",
+        xy=(D[j] - 0.6, V_m[j] + 2.2),
+        xytext=(D[i] - 0.1, V_m[i] - 0.1),
+        arrowprops=arrow_style,
+        zorder=6,
+    )
+
+    # 4. Left transition: Sleep -> Wake
+    # Longer arrow, shifted slightly downward
+    lower_diff = np.diff(V_m[peak:])
+    j = peak + np.argmax(lower_diff)
+
+    i0 = max(peak, j - 12)
+    i1 = min(n - 1, j + 12)
+    ax.annotate(
+        "",
+        xy=(D[i1] - 0.1, V_m[i1] - 0.5),
+        xytext=(D[i0] - 0.1, V_m[i0] - 1.0),
+        arrowprops=arrow_style,
+        zorder=6,
+    )
+
+    # Axes
+    ax.set_xlim(0, 3.5)
+    ax.set_ylim(-20, 5)
+
+    ax.set_xlabel(r"$D$ (mV)")
+    ax.set_ylabel(r"$V_m$ (mV)")
+
+    ax.yaxis.set_major_locator(MultipleLocator(5))
+
+    fig.tight_layout()
+
+    return fig
+
+
+
+# ---------------------------------------------------------------- figure 5
 def figure_daily_loop(model):
     """V_m against the drive D over one normal day (2008 Fig. 12).
 
