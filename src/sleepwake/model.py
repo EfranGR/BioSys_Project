@@ -83,6 +83,25 @@ class SimulationResult:
         """Fraction of time asleep times 24 h. Only meaningful for whole days."""
         return 24.0 * (1.0 - np.mean(self.is_awake()))
 
+    def cumulative_sleep_hours(self):
+        """Total sleep (h) accumulated from the first time point up to each time point."""
+        asleep = (~self.is_awake()[:-1]).astype(float)
+        return np.concatenate([[0.0], np.cumsum(asleep * np.diff(self.t))]) / HOUR
+
+    def nightly_sleep_hours(self, day_start_hour=12.0):
+        """Sleep (h) in each whole 24 h bin starting at clock time day_start_hour.
+
+        Starting the bins at noon keeps every night in one bin. Partial bins at
+        either end are dropped. Returns (bin_start_times_s, sleep_h).
+        """
+        period = self.model.params.period
+        start = day_start_hour * HOUR
+        first = np.ceil((self.t[0] - start) / period) * period + start
+        edges = np.arange(first, self.t[-1] + 1e-9, period)
+        cumulative = self.cumulative_sleep_hours()
+        at_edges = np.interp(edges, self.t, cumulative)
+        return edges[:-1], np.diff(at_edges)
+
     def sleep_onsets(self):
         """Times (s) at which the model falls asleep."""
         return self.t[1:][np.diff(self.is_awake().astype(int)) == -1]
@@ -90,6 +109,23 @@ class SimulationResult:
     def wake_times(self):
         """Times (s) at which the model wakes up."""
         return self.t[1:][np.diff(self.is_awake().astype(int)) == 1]
+
+
+def daily_window(t, start_hour, end_hour, edge_hours, period=DAY):
+    """Smooth daily window in [0, 1]: 1 from start_hour to end_hour (clock time = t mod period).
+
+    t in s (works on arrays); the window may wrap through midnight. tanh edges of
+    width edge_hours keep it smooth, which odeint needs.
+    """
+    start = start_hour * HOUR
+    length = (end_hour - start_hour) * HOUR % period
+    width = edge_hours * HOUR
+    x = (np.asarray(t, dtype=float) - start) % period  # time since the window opened
+    # sum over neighbouring periods so the window is smooth across the wrap point
+    return sum(
+        0.5 * (np.tanh((x + k * period) / width) - np.tanh((x + k * period - length) / width))
+        for k in (-1, 0, 1)
+    )
 
 
 class SleepWakeModel:
@@ -293,7 +329,7 @@ class HyperarousalModel(Model2008):
     With delta_A = 0 this is exactly the healthy Model2008.
     """
 
-    def __init__(self, delta_A=0.2, start_hour=6.0, end_hour=18.0, edge_hours=0.25,
+    def __init__(self, delta_A=0.2, start_hour=18.0, end_hour=6.0, edge_hours=0.25,
                  params=PARAMS_2008, **solver_options):
         super().__init__(params, **solver_options)
         if not np.isfinite(delta_A) or delta_A < 0:
@@ -325,16 +361,7 @@ class HyperarousalModel(Model2008):
 
     def gate(self, t):
         """Evening/night window G(t) in [0, 1], for t in s (works on arrays)."""
-        period = self.params.period
-        start = self.start_hour * HOUR
-        length = (self.end_hour - self.start_hour) * HOUR % period
-        width = self.edge_hours * HOUR
-        x = (np.asarray(t, dtype=float) - start) % period  # time since the window opened
-        # sum over neighbouring periods so the window is smooth across the wrap point
-        return sum(
-            0.5 * (np.tanh((x + k * period) / width) - np.tanh((x + k * period - length) / width))
-            for k in (-1, 0, 1)
-        )
+        return daily_window(t, self.start_hour, self.end_hour, self.edge_hours, self.params.period)
 
     def circadian_weight(self, t):
         """C_min / C(t), using the same C(t) that enters the drive D.
@@ -420,3 +447,117 @@ class ExternalDriveModel2008(Model2008):
     def drive(self, t, H):
         """External drive D(t), in mV."""
         return self.drive_function(t)
+
+
+def natural_wake_hour(model, days=3, settle_days=15):
+    """Mean clock time (h) at which a model wakes up by itself on its settled cycle.
+
+    Uses a circular mean so wake times on either side of midnight average correctly.
+    Returns nan if the model never wakes up.
+    """
+    result = model.run(days * DAY, settle_days)
+    phases = 2.0 * np.pi * (result.wake_times() % model.params.period) / model.params.period
+    if phases.size == 0:
+        return np.nan
+    mean_phase = np.angle(np.mean(np.exp(1j * phases))) % (2.0 * np.pi)
+    return float(mean_phase / (2.0 * np.pi) * model.params.period / HOUR)
+
+
+class AlarmModel(SleepWakeModel):
+    """Any sleep-wake model plus a daily alarm clock acting on the MA group.
+
+    The alarm is an extra excitatory input to V_m,
+        A_alarm(t, V_v, V_m) = strength * W(t) * S(V_v - V_m),
+    where W(t) is a smooth daily window that opens at alarm_hour and stays open
+    for duration_hours (the alarm keeps ringing / snoozing), and
+    S(x) = [1 + tanh(x / gate_mV)] / 2 is ~1 while asleep (V_v > V_m) and ~0
+    while awake. So the alarm does nothing to someone already awake, and it
+    stops as soon as the switch has flipped to wake. If the wake state is not
+    stable yet the model falls asleep again and the alarm fires again while the
+    window is open. After the window closes the model may sleep in.
+
+    The wrapped model keeps its own drive, circadian signal and MA input A(t)
+    (e.g. HyperarousalModel), so alarm and insomnia mechanism combine freely.
+    Use natural_wake_hour(Model2008()) to set the alarm to the healthy wake time.
+    """
+
+    def __init__(self, base, alarm_hour, strength=5.0, duration_hours=1.0,
+                 edge_hours=0.05, gate_mV=1.0):
+        if isinstance(base, AlarmModel):
+            raise TypeError("base already has an alarm")
+        if not np.isfinite(alarm_hour):
+            raise ValueError("alarm_hour must be finite")
+        if not (strength >= 0 and duration_hours > 0 and edge_hours > 0 and gate_mV > 0):
+            raise ValueError("strength must be >= 0; duration_hours, edge_hours, gate_mV > 0")
+        self.base = base
+        self.alarm_hour = float(alarm_hour) % (base.params.period / HOUR)
+        self.strength = strength
+        self.duration_hours = duration_hours
+        self.edge_hours = edge_hours
+        self.gate_mV = gate_mV
+        # solver settings follow the wrapped model
+        self.rtol, self.atol = base.rtol, base.atol
+        self.max_step, self.mxstep = base.max_step, base.mxstep
+
+    @property
+    def params(self):
+        return self.base.params
+
+    def _alarm_settings(self):
+        return dict(alarm_hour=self.alarm_hour, strength=self.strength,
+                    duration_hours=self.duration_hours, edge_hours=self.edge_hours,
+                    gate_mV=self.gate_mV)
+
+    def with_params(self, **changes):
+        """Same alarm, sleep-model parameters of the wrapped model changed."""
+        return AlarmModel(self.base.with_params(**changes), **self._alarm_settings())
+
+    def with_alarm(self, **changes):
+        """Copy with alarm settings changed (alarm_hour, strength, duration_hours, ...)."""
+        settings = self._alarm_settings()
+        settings.update(changes)
+        return AlarmModel(self.base, **settings)
+
+    def with_base(self, base):
+        """Same alarm on another model (e.g. a different insomnia case)."""
+        return AlarmModel(base, **self._alarm_settings())
+
+    # - delegate the model pieces to the wrapped model -
+
+    def circadian(self, t):
+        return self.base.circadian(t)
+
+    def drive(self, t, H):
+        return self.base.drive(t, H)
+
+    def ach_input(self, t):
+        """MA input of the wrapped model, without the alarm (see total_ma_input)."""
+        return self.base.ach_input(t)
+
+    def default_initial_state(self):
+        return self.base.default_initial_state()
+
+    # - alarm -
+
+    def alarm_window(self, t):
+        """Daily alarm window W(t) in [0, 1]."""
+        return daily_window(t, self.alarm_hour, self.alarm_hour + self.duration_hours,
+                            self.edge_hours, self.params.period)
+
+    def alarm_input(self, t, V_v, V_m):
+        """Extra MA input from the alarm (mV): only while the window is open and asleep."""
+        asleep = 0.5 * (1.0 + np.tanh((V_v - V_m) / self.gate_mV))
+        return self.strength * self.alarm_window(t) * asleep
+
+    def total_ma_input(self, t, V_v, V_m):
+        """A(t) of the wrapped model plus the alarm input (mV)."""
+        return self.ach_input(t) + self.alarm_input(t, V_v, V_m)
+
+    def dV_v(self, t, V_v, V_m, H):
+        return self.base.dV_v(t, V_v, V_m, H)
+
+    def dV_m(self, t, V_v, V_m, H):
+        return self.base.dV_m(t, V_v, V_m, H) + self.alarm_input(t, V_v, V_m) / self.params.tau_m
+
+    def dH(self, t, V_v, V_m, H):
+        return self.base.dH(t, V_v, V_m, H)

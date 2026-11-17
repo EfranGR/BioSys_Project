@@ -75,3 +75,27 @@ def recovery_sleep(model, hours_awake, nights=3, hold=None, dt_out=60.0):
     recovery = model.simulate((nights + 1) * DAY, held.final_state(), t_start=bedtime, dt_out=dt_out)
     onsets, wakes = recovery.sleep_onsets()[:nights], recovery.wake_times()[:nights]
     return (wakes - onsets) / HOUR
+
+
+def switch_on(reference, model, days, switch_hour=12.0, settle_days=15, dt_out=60.0):
+    """Start on the settled cycle of `reference`, then run `model` from there for `days`.
+
+    Shows the transient rather than only the steady state: e.g. a healthy sleeper
+    whose insomnia mechanism (and alarm) is switched on at clock time switch_hour
+    of day 0, and how the cycle and the sleep debt evolve until the new periodic
+    solution is reached. The default noon switch happens while awake, so no sleep
+    episode is cut in half, and nightly_sleep_hours() bins (noon to noon) start
+    exactly at the switch.
+
+    Returns the SimulationResult of `model` only, from t = switch_hour (s) on.
+    """
+    state = switch_state(reference, switch_hour, settle_days)
+    return model.simulate(days * DAY, state, t_start=switch_hour * HOUR, dt_out=dt_out)
+
+
+def switch_state(reference, switch_hour=12.0, settle_days=15):
+    """State of the settled `reference` at clock time switch_hour of day 0 (start of switch_on)."""
+    state = reference.settle(settle_days)
+    if switch_hour > 0:
+        state = reference.simulate(switch_hour * HOUR, state, dt_out=switch_hour * HOUR).final_state()
+    return state
