@@ -274,6 +274,86 @@ class Model2008(SleepWakeModel):
         return p.C_0 + np.cos(2.0 * np.pi * (t - p.alpha) / p.period)
 
 
+class HyperarousalModel(Model2008):
+    """2008 model with hyperarousal only in the evening and at night.
+
+    A(t) = A_0 + delta_A * G(t), with A_0 = params.A the healthy daytime input
+    and G(t) a smooth daily window that is 1 from start_hour to end_hour
+    (clock time = t mod 24 h, wrapping through midnight) and 0 otherwise.
+    The window repeats with the circadian period, so it stays phase locked to
+    C(t). edge_hours sets how fast it switches on and off (tanh edges, which keep
+    the right hand side smooth for odeint).
+
+    Inside the window the extra input is scaled by 1/C(t), the same circadian
+    signal used in D, normalised by C_min = C_0 - 1 so it reaches delta_A at the
+    circadian trough: A(t) = A_0 + delta_A * G(t) * C_min / C(t).
+
+    The default window 18:00-06:00 covers the evening before the healthy sleep
+    onset (~22:45) and the night up to the healthy wake time (~07:20).
+    With delta_A = 0 this is exactly the healthy Model2008.
+    """
+
+    def __init__(self, delta_A=0.2, start_hour=6.0, end_hour=18.0, edge_hours=0.25,
+                 params=PARAMS_2008, **solver_options):
+        super().__init__(params, **solver_options)
+        if not np.isfinite(delta_A) or delta_A < 0:
+            raise ValueError("delta_A must be finite and non-negative (hyperarousal only adds A)")
+        if not edge_hours > 0:
+            raise ValueError("edge_hours must be positive")
+        if not params.C_0 > 1.0:
+            raise ValueError("C_0 must exceed 1 so that C(t) stays positive and 1/C is defined")
+        self.delta_A = delta_A
+        self.start_hour = start_hour
+        self.end_hour = end_hour
+        self.edge_hours = edge_hours
+
+    def with_params(self, **changes):
+        """Change sleep-model parameters, keeping the hyperarousal window and solver settings."""
+        return type(self)(
+            delta_A=self.delta_A, start_hour=self.start_hour, end_hour=self.end_hour,
+            edge_hours=self.edge_hours, params=self.params.with_changes(**changes),
+            rtol=self.rtol, atol=self.atol, max_step=self.max_step, mxstep=self.mxstep,
+        )
+
+    def with_hyperarousal(self, **changes):
+        """Copy with delta_A, start_hour, end_hour or edge_hours changed."""
+        settings = dict(delta_A=self.delta_A, start_hour=self.start_hour,
+                        end_hour=self.end_hour, edge_hours=self.edge_hours)
+        settings.update(changes)
+        return type(self)(**settings, params=self.params, rtol=self.rtol, atol=self.atol,
+                          max_step=self.max_step, mxstep=self.mxstep)
+
+    def gate(self, t):
+        """Evening/night window G(t) in [0, 1], for t in s (works on arrays)."""
+        period = self.params.period
+        start = self.start_hour * HOUR
+        length = (self.end_hour - self.start_hour) * HOUR % period
+        width = self.edge_hours * HOUR
+        x = (np.asarray(t, dtype=float) - start) % period  # time since the window opened
+        # sum over neighbouring periods so the window is smooth across the wrap point
+        return sum(
+            0.5 * (np.tanh((x + k * period) / width) - np.tanh((x + k * period - length) / width))
+            for k in (-1, 0, 1)
+        )
+
+    def circadian_weight(self, t):
+        """C_min / C(t), using the same C(t) that enters the drive D.
+
+        C_min = C_0 - 1 is the daily minimum of C, so the weight is 1 at the
+        circadian trough (alpha + 12 h, ~04:00) and smaller when C is higher.
+        """
+        C_min = self.params.C_0 - 1.0
+        return C_min / self.circadian(t)
+
+    def ach_input(self, t):
+        """MA input in mV: A_0 + delta_A * G(t) * C_min / C(t).
+
+        The extra input only acts in the evening/night window G and follows 1/C,
+        so it peaks (A_0 + delta_A) at the circadian minimum.
+        """
+        return self.params.A + self.delta_A * self.gate(t) * self.circadian_weight(t)
+
+
 class OrexinAntagonistModel(Model2008):
     """2008 model with A(t) = A_0 - a_orx E(t), project plan eq (10).
 

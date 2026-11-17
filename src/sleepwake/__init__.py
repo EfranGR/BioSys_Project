@@ -19,6 +19,7 @@ from .model import (
     ExternalDriveModel,
     Model2008,
     OrexinAntagonistModel,
+    HyperarousalModel,
     parameter_sweep,
 )
 from .profiles import constant_profile, sinusoidal_profile, sawtooth_profile
@@ -42,7 +43,7 @@ from .protocols import waking_values, held_awake, sleep_deprivation, recovery_sl
 
 __all__ = [
     "HOUR", "DAY", "ModelParameters", "NOMINAL", "PARAMS_2008",
-    "Model2008", "OrexinAntagonistModel", "oral_dose_profile", "hill_blockade",
+    "Model2008", "OrexinAntagonistModel", "HyperarousalModel", "oral_dose_profile", "hill_blockade",
     "sigmoid", "SimulationResult", "SleepWakeModel", "ExternalDriveModel", "parameter_sweep",
     "constant_profile", "sinusoidal_profile", "sawtooth_profile",
     "f_v", "asymptote_wake", "asymptote_sleep", "turning_points", "fold_drives",
