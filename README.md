@@ -1,8 +1,8 @@
 # Sleep-wake switch model
 
-This project reproduces two papers with one code base. The first is Phillips and Robinson (2007), "A quantitative model of sleep-wake dynamics based on the physiology of the brainstem ascending arousal system", *Journal of Biological Rhythms* 22(2):167-179. The second is Phillips and Robinson (2008), "Sleep deprivation in a quantitative physiologically based model of the ascending arousal system", *Journal of Theoretical Biology* 255:413-423, which keeps the equations and retunes the parameters. The model has three state variables: the mean voltages of the VLPO and the monoaminergic (MA) group, which inhibit each other and form a wake-sleep switch, and a somnogen level that builds up while the MA group is active. A circadian input and the somnogen push the switch between wake and sleep. The code is written so that the model can later be extended, for example with a drug acting on the input to the MA group.
+This project reproduces two papers with one code base. The first is Phillips and Robinson (2007), "A quantitative model of sleep-wake dynamics based on the physiology of the brainstem ascending arousal system", *Journal of Biological Rhythms* 22(2):167-179. The second is Phillips and Robinson (2008), "Sleep deprivation in a quantitative physiologically based model of the ascending arousal system", *Journal of Theoretical Biology* 255:413-423, which keeps the equations and retunes the parameters. The model has three state variables: the mean voltages of the VLPO and the monoaminergic (MA) group, which inhibit each other and form a wake-sleep switch, and a somnogen level that builds up while the MA group is active. A circadian input and the somnogen push the switch between wake and sleep. On top of the reproduction, the project adds an orexin antagonist (suvorexant) that lowers the input to the MA group, builds insomnia versions of the model and runs dosing experiments on them. The drug parameters are calibrated against the published effect on sleep-onset latency (`src/S7.ipynb`), and the final dosing results and figures come from `src/S8.ipynb`.
 
-The equations, parameters and analysis functions are described in [doc/model.md](doc/model.md).
+The equations are in the two papers, and the functions are documented in the docstrings of `src/sleepwake/`.
 
 ## Setup
 
@@ -19,20 +19,33 @@ With pip, in an existing Python 3.12 environment:
 pip install -r requirements.txt
 ```
 
-The dependencies are numpy, scipy, matplotlib and ipykernel. To open the notebook you also need a Jupyter front end, such as JupyterLab or VS Code, which can use the ipykernel that is installed.
+The dependencies are numpy, scipy, matplotlib, pandas, jinja2 (for the styled tables) and ipykernel. To open the notebooks you also need a Jupyter front end, such as JupyterLab or VS Code, which can use the ipykernel that is installed.
 
-## Reproducing the figures
+## Notebooks
 
-Run everything from the `src/` folder.
+Run everything from the `src/` folder. The notebooks save their figures under `figures/`.
 
-There is one notebook per paper, and both call the same functions with a different model:
+| Notebook | Content |
+|---|---|
+| `S1-2007_reproduce.ipynb` | 2007 paper with `SleepWakeModel()`: the numbers of section 3.1 and Figures 3, 5 and 7 |
+| `S2-2008_reproduce.ipynb` | 2008 paper with `Model2008()`: switch thresholds (Fig. 12), normal cycle, sleep deprivation and recovery (Figs 5 to 8), sleep latency (Figs 14 and 15) |
+| `S3.ipynb` | tipping points of the switch in the (A, D) plane |
+| `S4.ipynb` | the drug: pharmacokinetics, receptor blockade and the input A(t) |
+| `S5.ipynb` | candidate insomnia mechanisms |
+| `S5_mu_A_coupling.ipynb` | how the effect of the drug changes if the somnogen rate follows A |
+| `S6.ipynb` | single-dose experiments on the healthy model |
+| `S6b.ipynb` | single-dose experiments on the insomnia models |
+| `S7.ipynb` | matched insomnia models, drug calibration, Morris and Sobol sensitivity analysis |
+| `S8.ipynb` | dosing with the calibrated drug, research questions, 2007 check and the final figures |
+| `S8b_all_insomnia.ipynb` | the calibrated drug, the per-model calibration and the coupled-mu case on every insomnia model of S5/S6b |
 
-- `src/S1-2007_reproduce.ipynb` uses `SleepWakeModel()`. It checks the numbers of section 3.1 of the 2007 paper and builds its Figures 3, 5 and 7.
-- `src/S2-2008_reproduce_Healthy.ipynb` uses `Model2008()`. It builds the normal cycle of the 2008 paper, its daily loop (Fig. 12), the 80 h sleep deprivation (Fig. 5) and the recovery sleep (Figs 6 and 7).
+Run `S7.ipynb` before `S8.ipynb` and `S8b_all_insomnia.ipynb`: the first writes `results/calibration.json` and `results/sensitivity.json`, the second reads them. The sensitivity analysis runs in parallel on 12 processes and is by far the slowest part of the project.
 
-`doc/results.md` explains what was reproduced and what was not.
+`S6.ipynb` and `S6b.ipynb` are the earlier, exploratory dosing experiments. They use uncalibrated drug parameters and a different protocol, so their numbers differ from those of `S8.ipynb`.
 
-Script:
+`doc/results.md` explains what was reproduced and what was not, and summarises the drug experiments.
+
+## Reproducing the paper figures from the command line
 
 ```bash
 cd src
@@ -42,35 +55,48 @@ python reproduce.py --paper 2008         # 2008 paper
 python reproduce.py --output-dir out     # write somewhere else
 ```
 
-Each figure is saved as png and pdf, by default in `figures/2007/` or `figures/2008_Healthy/`. The script also prints the check numbers (fold drives, K values, sleep length and times).
+Each figure is saved as png and pdf, by default in `figures/2007/` or `figures/2008_Healthy/` (the script creates the folder). The script also prints the check numbers (fold drives, K values, sleep length and times).
 
 ## Repository layout
 
 ```
 environment.yml, requirements.txt
 doc/
-  model.md                 model guide: equations, parameters, analysis
   results.md               what we reproduced, in plain words
+  figures/results/         the figures shown in results.md
   phillips-robinson-2007-....pdf   the 2007 paper
   2008.pdf                 the 2008 paper
   Biosystems - Project (1).pdf     course project brief
-figures/2007/              figure_3, figure_5, figure_7
-figures/2008_Healthy/      cycle, daily_loop, deprivation_80h, recovery_sleep
+  Project plan.pdf         step-by-step plan (parts no longer match the code)
+figures/
+  2007/                    Figures 3, 5 and 7 of the 2007 paper
+  2008/                    figures of the 2008 paper
+  S3/, S6_2008/, S6b_insomnia/     figures of those notebooks
+  final/                   the final figures, from S8
+  Insomnia Types/          figures of an earlier insomnia notebook, since removed
+results/                   numbers saved by S7 and S8 (json)
 src/
-  S1-2007_reproduce.ipynb          the 2007 paper
-  S2-2008_reproduce_Healthy.ipynb  the 2008 paper
-  reproduce.py             command-line version of both
+  S*.ipynb                 the notebooks listed above
+  reproduce.py             command-line version of the paper figures
   sleepwake/
-    __init__.py            re-exports everything below
+    __init__.py            re-exports the core functions
     parameters.py          HOUR, DAY, ModelParameters, NOMINAL (2007), PARAMS_2008
-    model.py               sigmoid, SimulationResult, SleepWakeModel (2007),
-                           Model2008, ExternalDriveModel, parameter_sweep
+    model.py               sigmoid, SimulationResult, SleepWakeModel (2007), Model2008,
+                           HyperarousalModel, OrexinAntagonistModel, AlarmModel,
+                           external-drive models, parameter_sweep
     profiles.py            constant_profile, sinusoidal_profile, sawtooth_profile
-    analysis.py            f_v, asymptotes, turning points, folds, D0 and D_F,
-                           K_v1, K_v2, coupling_from_K1
-    protocols.py           held_awake, sleep_deprivation, recovery_sleep
-    plotting.py            print_check, figure_cycle, figure_hysteresis, figure_daily_loop,
-                           figure_sweeps, figure_deprivation, figure_recovery_sleep
+    analysis.py            folds, D0 and D_F, K_v1, K_v2, tipping points, critical A,
+                           sleep-cycle measurements
+    protocols.py           deprivation and recovery used by plotting.py and reproduce.py,
+                           switch_on
+    deprivation.py         deprivation, recovery and time-in-bed protocols used by S2
+    latency.py             sleep latency
+    pharmacology.py        oral_dose_profile, hill_blockade
+    insomnia.py            insomnia models and DrugModel, used by S6b
+    experiments.py         matched insomnia models, bedtime protocol, calibration and
+                           dosing outcomes (S7, S8)
+    sensitivity.py         Morris and Sobol sampling and indices (S7)
+    plotting.py            figure functions
 ```
 
 

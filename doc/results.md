@@ -135,6 +135,68 @@ Finally, the same experiment on the 2007 model shows why the new numbers were ne
 With the 2008 parameters our model sleeps the right amount at the right time, and it answers sleep deprivation the way the paper's does, night by night. This healthy sleeper is the baseline for the insomnia and drug simulations that follow.
 
 
+## Drug experiments (Steps 7 and 8)
+
+### What we did
+
+We gave the healthy sleeper and two insomnia types one dose of an orexin antagonist (suvorexant), modelled as a temporary fall of the MA input $A$. The two insomnia types are built to take equally long to fall asleep without the drug (50 min, against 31 min for the healthy sleeper), but for different reasons: **weak sleep pressure** ($\nu_{vh}$ 3.7 % lower) or **hyperarousal** (extra MA input of up to 0.55 mV in the evening and night). Latency is measured as in Sec. 6.2 of the 2008 paper: the model is held awake until lights off at 22:30, then released, with 9 h in bed. Everything is done with the 2008 values and repeated with the 2007 values as a check. The notebooks are `src/S7.ipynb` (calibration and sensitivity) and `src/S8.ipynb` (dosing and figures).
+
+### Calibration
+
+The drug's potency ($EC_{50}$), steepness ($n$) and the orexin part of $A$ ($a_{orx}$) are not known. We chose them so that 20 mg taken 30 min before bed shortens latency by 9 min on average in the two insomnia types, the middle of the 8-10 min seen in the trials. Nominal values: $a_{orx}=0.78$ mV, $n=1$, $EC_{50}=240$.
+
+Three things came out of this:
+
+- No single setting fits both types inside 8-10 min: hyperarousal always responds about a quarter more (-10.1 against -7.9 min).
+- The latency target only fixes how far $A$ falls (about 0.05 mV at the peak), not how that is split between the three parameters. Combinations from 4 % to 15 % peak blockade all fit.
+- The calibrated drug adds 6-10 min of sleep, less than the 16-21 min patients reported in the trials.
+
+### Sensitivity
+
+Morris screening and Sobol indices over $a_{orx}$, $EC_{50}$, $n$, $\tau$ and the insomnia parameter give the same ranking for every outcome, subject and parameter set: $n$ explains most of the spread (total index about 0.75), then $EC_{50}$ (0.2) and $a_{orx}$ (0.1). $\tau$ and the insomnia parameter barely matter. These indices vary the parameters independently, while calibration ties them together, so they describe the uncertainty before calibration.
+
+![Sobol indices](../figures/final/figure_6_sensitivity.png)
+
+### Answers to the research questions
+
+**Q1. Does timing matter more than dose size?** Over a wide window, yes. Moving a 20 mg dose between 4 h before and 1 h after lights off changes the latency effect by 8-11 min, doubling the dose by 3-5 min. The best time is 1.5 to 1.75 h before lights off, because the drug takes about 2 h to peak. A dose taken after the person would have fallen asleep does nothing. Inside the label window (the last 30 min before bed) the dose matters more than the exact minute. The simple analytical prediction (shift of the tipping point divided by how fast the drive rises) matches the simulations to within 2 min.
+
+![Latency change against dose time, insomnia types](../figures/final/figure_4_latency_insomnia.png)
+
+**Q2. Do the two types respond differently?** Yes. With the same drug-free latency, hyperarousal gains 27 % more (16 % with the 2007 values), and the gap grows with the severity of the insomnia. A likely reason is visible in the $(A, D)$ map: the drug works by moving the tipping point, and the hyperarousal model falls asleep at a higher $A$, where the fold line is steeper, so the same fall of $A$ moves it further.
+
+![Tipping-point map with the path of the dose night](../figures/final/figure_2_tipping_map.png)
+
+**Q3. How close does the dose get to losing bistability?** Not close. At the calibrated strength $A$ falls by only about 0.05 mV and stays 0.85 mV above $A_{\mathrm{crit}}$ (2008) or 0.26 mV above it (2007), whatever the split of the drug parameters. With the 2008 values even a complete blockade could not reach $A_{\mathrm{crit}}$.
+
+![Distance to the cusp](../figures/final/figure_5_distance_to_cusp.png)
+
+### All insomnia models
+
+`src/S8b_all_insomnia.ipynb` gives the same drug to every insomnia model of Steps 5 and 6b, under the same bedtime protocol (2008 values only).
+
+- Models 1 ($\nu_{vh}\times0.8$) and 2 ($\mu\times0.8$) are the same model: $H$ only enters through $\nu_{vh}H$ and is proportional to $\mu$. Models 5 and 9 settle to model 4.
+- Except for model 4, the calibrated drug shortens latency by 7.9 to 11 min in every model, and the $EC_{50}$ that gives -9 min stays between 208 and 299 (240 in S7). The calibration is therefore not very sensitive to which insomnia model is used.
+- Model 4 ($A$ = 2.0 mV all day, 4.5 h drug-free latency) responds much more (-25 min, +25 min of sleep), loses 17 min of sleep the next night, and is the one case where the analytical prediction fails (-11 min predicted).
+- For the models that fall asleep within about 1.5 h, dose timing matters more than dose size over the whole window, as in S8. For the long-latency models 1 and 3, the drug is still active at sleep onset whatever the dose time, so dose size matters more.
+- No model gets near $A_{\mathrm{crit}}$; the smallest margin is 0.57 mV (evening-step models, daytime $A$ = 1.0 mV).
+- If $\mu$ follows the drug, a single dose night is unchanged (within 1.8 min), but with 20 mg every night every model ends the week with +25 to +32 min of sleep, against +2.4 to +8.6 min with $\mu$ fixed. The coupling erases the differences between the insomnia models, so any comparison of them under repeated dosing rests on that untested assumption.
+
+![Seven nights of dosing, mu fixed and coupled, all insomnia models](../figures/final/figure_9_all_models_week.png)
+
+![Latency change against dose time, all insomnia models](../figures/final/figure_7_all_models_dose_time.png)
+
+### Robustness
+
+None of the conclusions above flips between the 2008 and the 2007 values. If the sleep pressure rate $\mu$ is allowed to follow the drug (an assumption, not data), a single dose is unchanged, but nightly dosing builds up to 26-30 min of extra sleep after a week instead of 5-7 min.
+
+### What to keep in mind
+
+- The hyperarousal model needs an evening $A$ of 1.85 mV, above the 0-1.5 mV range of the plan. At a milder severity (41 min latency, peak $A$ 1.51 mV) the two types differ by only 9 %.
+- Total sleep is not matched between the types (7.99 h against 8.24 h in bed), only latency.
+- `S6.ipynb` and `S6b.ipynb` used uncalibrated drug parameters and a different protocol. Their large effects (an hour or more) are replaced by the numbers above.
+
+
 ## References
 
 - Phillips, A. J. K., and Robinson, P. A. (2007). *A quantitative model of sleep-wake dynamics based on the physiology of the brainstem ascending arousal system.* Journal of Biological Rhythms, 22(2), 167–179. [Paper](phillips-robinson-2007-a-quantitative-model-of-sleep-wake-dynamics-based-on-the-physiology-of-the-brainstem-ascending.pdf).
