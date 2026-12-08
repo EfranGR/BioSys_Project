@@ -1,4 +1,5 @@
-doc/paper.md
 __pycache__/
+.ipynb_checkpoints/
 .vscode/
-doc/model.md
+.DS_Store
+desktop.ini

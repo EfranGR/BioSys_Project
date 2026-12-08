@@ -13,13 +13,13 @@ conda env create -f environment.yml
 conda activate BioSys_Project
 ```
 
-With pip, in an existing Python 3.12 environment:
+With pip, in an existing Python 3.14 environment:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-The dependencies are numpy, scipy, matplotlib, pandas, jinja2 (for the styled tables) and ipykernel. To open the notebooks you also need a Jupyter front end, such as JupyterLab or VS Code, which can use the ipykernel that is installed.
+The versions are those used for the results of the report: Python 3.14.6, NumPy 2.5.2, SciPy 1.18.1, pandas 3.0.5 and Matplotlib 3.11. jinja2 is used for the styled tables. To open the notebooks you also need a Jupyter front end, such as JupyterLab or VS Code, which can use the ipykernel that is installed.
 
 ## Notebooks
 
@@ -38,12 +38,33 @@ Run everything from the `src/` folder. The notebooks save their figures under `f
 | `S7.ipynb` | matched insomnia models, drug calibration, Morris and Sobol sensitivity analysis |
 | `S8.ipynb` | dosing with the calibrated drug, research questions, 2007 check and the final figures |
 | `S8b_all_insomnia.ipynb` | the calibrated drug, the per-model calibration and the coupled-mu case on every insomnia model of S5/S6b |
+| `S9_paper_figures.ipynb` | the figures of the report that the other notebooks do not draw |
 
-Run `S7.ipynb` before `S8.ipynb` and `S8b_all_insomnia.ipynb`: the first writes `results/calibration.json` and `results/sensitivity.json`, the second reads them. The sensitivity analysis runs in parallel on 12 processes and is by far the slowest part of the project.
+Run `S7.ipynb` before `S8.ipynb`, `S8b_all_insomnia.ipynb` and `S9_paper_figures.ipynb`: the first writes `results/calibration.json` and `results/sensitivity.json`, the second reads them. The sensitivity analysis runs in parallel on 12 processes and is by far the slowest part of the project.
 
 `S6.ipynb` and `S6b.ipynb` are the earlier, exploratory dosing experiments. They use uncalibrated drug parameters and a different protocol, so their numbers differ from those of `S8.ipynb`.
 
 `doc/results.md` explains what was reproduced and what was not, and summarises the drug experiments.
+
+## Figures of the report
+
+| Report | File in the report | Repository file (png and pdf) | Notebook |
+|---|---|---|---|
+| Fig. 1 | `sleep_wake_model_diagram` | drawing, not model output | - |
+| Fig. 2 | `vlpo_ma_activity` | `figures/paper/vlpo_ma_activity` | S9 |
+| Fig. 3a | `figure_methods_drug_a` | `figures/paper/figure_methods_drug_a` | S9 |
+| Fig. 3b | protocol timeline | drawn in the LaTeX source | - |
+| Fig. 4 | `fig5_onset_before_after_calibrated` | `figures/paper/fig5_onset_before_after_calibrated` | S9 |
+| Fig. A1 | `figS1_reproduction` | `figures/final/figure_1_reproduction` | S8 |
+| Fig. A2 | `fig1_bifurcation` | `figures/final/figure_2_tipping_map` | S8 |
+| Fig. A3 | `figS3_dose_time_matched` | `figures/final/figure_4_latency_insomnia` | S8 |
+| Fig. A4 | `fig2_dose_time_models` | `figures/final/figure_7_all_models_dose_time` | S8b |
+| Fig. A5 | `fig3_response_vs_latency` | `figures/final/figure_8_all_models_response` | S8b |
+| Fig. A6 | `figS4_cusp_margin` | `figures/final/figure_5_distance_to_cusp` | S8 |
+| Fig. A7 | `fig4_repeated_dosing` | `figures/final/figure_9_all_models_week` | S8b |
+| Fig. A8 | `fig6_onset_before_after_without_calibration` | `figures/paper/fig6_onset_before_after_without_calibration` | S9 |
+
+The numbers in the tables of the report are printed by `S7.ipynb` (calibration), `S8.ipynb` (healthy and matched models) and `S8b_all_insomnia.ipynb` (all insomnia models); the screening table comes from `S5.ipynb`.
 
 ## Reproducing the paper figures from the command line
 
@@ -55,7 +76,7 @@ python reproduce.py --paper 2008         # 2008 paper
 python reproduce.py --output-dir out     # write somewhere else
 ```
 
-Each figure is saved as png and pdf, by default in `figures/2007/` or `figures/2008_Healthy/` (the script creates the folder). The script also prints the check numbers (fold drives, K values, sleep length and times).
+Each figure is saved as png and pdf, by default in `figures/2007/` or `figures/2008/` (the script creates the folder). The script also prints the check numbers (fold drives, K values, sleep length and times).
 
 ## Repository layout
 
@@ -72,9 +93,9 @@ figures/
   2007/                    Figures 3, 5 and 7 of the 2007 paper
   2008/                    figures of the 2008 paper
   S3/, S6_2008/, S6b_insomnia/     figures of those notebooks
-  final/                   the final figures, from S8
-  Insomnia Types/          figures of an earlier insomnia notebook, since removed
-results/                   numbers saved by S7 and S8 (json)
+  final/                   the final figures, from S8 and S8b
+  paper/                   the remaining figures of the report, from S9
+results/                   numbers saved by S7, S8 and S8b (json)
 src/
   S*.ipynb                 the notebooks listed above
   reproduce.py             command-line version of the paper figures
