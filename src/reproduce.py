@@ -105,7 +105,7 @@ def main():
         output_dir = args.output_dir or figures_dir / "2007"
         reproduce_2007(args.figures, output_dir)
     else:
-        output_dir = args.output_dir or figures_dir / "2008_Healthy"
+        output_dir = args.output_dir or figures_dir / "2008"
         reproduce_2008(output_dir)
     print(f"figures written to {output_dir}")
 
